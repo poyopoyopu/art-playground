@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<!-- TIME SLICE — クロちゃん(Claude)作。素材: おっちゃんが撮った日の入り〜夜のタイムラプス(26秒)。ap-kit.js統合: Claude -->
+<!-- 仕組み: 動画から56コマを抜いて assets/time-slice/ts-0.jpg, ts-1.jpg (各28コマ, 960x540を4x7) に並べ、
+     画面の場所ごとに「何秒目のコマを見せるか」をシェーダーで決める(スリットスキャン)。
+     切り方は1分ごとに入れ替わる。なぞった所だけ時間が先に進み、ゆっくり戻る。 -->
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>TIME SLICE — 夕暮れを、場所ごとに違う時刻で切り貼りする</title>
+<script src="../ap-kit.js"></script>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#hint{position:fixed;left:0;right:0;bottom:22%;text-align:center;color:rgba(255,255,255,.88);font:13px/1.9 -apple-system,"Hiragino Sans",sans-serif;letter-spacing:.08em;pointer-events:none;opacity:0;transition:opacity 1.2s;text-shadow:0 0 12px #000}
+#hint.on{opacity:1}
+#load{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,.5);font:500 11px/1 ui-monospace,"SF Mono",Menlo,monospace;letter-spacing:.2em;pointer-events:none;transition:opacity 1s}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="load">LOADING DUSK…</div>
+<div id="hint"></div>
+<script>
+(function(){
+var cv=document.getElementById('c');
+var gl=cv.getContext('webgl',{antialias:false,preserveDrawingBuffer:true,alpha:false});
+var hintEl=document.getElementById('hint'),loadEl=document.getElementById('load');
+function showHint(s,ms){hintEl.innerHTML=s;hintEl.classList.add('on');clearTimeout(showHint.t);showHint.t=setTimeout(function(){hintEl.classList.remove('on');},ms||6000);}
+if(!gl){loadEl.textContent='WEBGL NOT AVAILABLE';return;}
+
+var FRAMES=56, PER=28, COLS=4, ROWS=7, FW=960, FH=540, AW=3840, AH=3780;
+var HORIZON=.75; // 動画の中の地平線の高さ(上=0)
+
+var vs='attribute vec2 p;varying vec2 q;void main(){q=p*.5+.5;gl_Position=vec4(p,0.,1.);}';
+var fs=[
+'precision highp float;',
+'varying vec2 q;',
+'uniform sampler2D A0,A1,F;',
+'uniform vec2 R;uniform vec4 L;', // L: 画面上の動画の位置 (x0,y0,w,h) 0..1
+'uniform float ph,mixP,kA,kB,dA,dB;uniform float pa,pb;',
+'const float N=56.;',
+'float pat(float id,vec2 u){',
+'  if(id<.5) return u.x;',                                   // SWEEP 左→右
+'  if(id<1.5) return (u.x+(1.-u.y)*.7)/1.7;',                // DIAG 斜め
+'  if(id<2.5) return clamp(1.15-u.y*1.1,0.,1.);',            // FALL 上から夜が降りる
+'  if(id<3.5) return u.x+.07*sin(u.y*22.+u.x*5.);',          // WAVE 揺れる切れ目
+'  if(id<4.5) return floor(u.x*13.)/13.+u.y*.04;',           // BLINDS 縦のすだれ
+'  return abs(u.x-.48)*2.;',                                 // MIRROR 富士から左右へ
+'}',
+'float tri(float x){x=fract(x);x=1.-abs(1.-2.*x);return x*x*(3.-2.*x);}',
+'vec3 frameAt(float i,vec2 uv){',
+'  uv=clamp(uv,vec2(1./960.,1./540.),vec2(1.-1./960.,1.-1./540.));',
+'  float s=step(28.,i);float j=i-28.*s;',
+'  float col=mod(j,4.),row=floor(j/4.);',
+'  vec2 a=vec2((col+uv.x)/4.,(row+uv.y)*540./3780.);',
+'  return mix(texture2D(A0,a).rgb,texture2D(A1,a).rgb,s);',
+'}',
+'void main(){',
+'  vec2 sp=vec2(q.x,1.-q.y);',                               // 画面座標(上=0)
+'  vec2 u=(sp-L.xy)/L.zw;',                                  // 動画座標
+'  float above=clamp(-u.y/max(L.y/L.w,.001),0.,1.);',        // 動画より上へ伸ばした空の割合
+'  float below=clamp((u.y-1.)/max((1.-L.y-L.w)/L.w,.001),0.,1.);',
+'  vec2 uc=vec2(u.x,clamp(u.y,.03,1.));',
+'  float f=texture2D(F,vec2(clamp(sp.x,0.,1.),clamp(sp.y,0.,1.))).r;',
+'  float tA=tri(pat(pa,u)*kA*dA-ph);',
+'  float tB=tri(pat(pb,u)*kB*dB-ph);',
+'  float t=mix(tA,tB,mixP);',
+'  t=mix(t,1.,f);',                                         // なぞった所は夜(街の灯り)へ進む
+'  t=clamp(t,0.,1.);',
+'  float fi=t*(N-1.);float i0=floor(fi);float i1=min(i0+1.,N-1.);',
+'  vec3 c=mix(frameAt(i0,uc),frameAt(i1,uc),fi-i0);',
+'  c*=mix(1.,.55,above*above);',                             // 天頂ほど少し暗く
+'  c*=1.-smoothstep(0.,.35,below);',                         // 下は闇へ
+'  float vg=length((q-.5)*vec2(R.x/R.y,1.)*.9);c*=1.-.25*vg*vg;',
+'  gl_FragColor=vec4(c,1.);',
+'}'].join('\n');
+
+function sh(t,s){var o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))console.error(gl.getShaderInfoLog(o));return o;}
+var pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,vs));gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,fs));gl.linkProgram(pr);gl.useProgram(pr);
+var b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+var ap=gl.getAttribLocation(pr,'p');gl.enableVertexAttribArray(ap);gl.vertexAttribPointer(ap,2,gl.FLOAT,false,0,0);
+var U={};['A0','A1','F','R','L','ph','mixP','kA','kB','dA','dB','pa','pb'].forEach(function(n){U[n]=gl.getUniformLocation(pr,n);});
+
+function tex(unit){var t=gl.createTexture();gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,t);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);return t;}
+var T0=tex(0),T1=tex(1),TF=tex(2);
+gl.texImage2D(gl.TEXTURE_2D,0,gl.LUMINANCE,1,1,0,gl.LUMINANCE,gl.UNSIGNED_BYTE,new Uint8Array([0]));
+gl.uniform1i(U.A0,0);gl.uniform1i(U.A1,1);gl.uniform1i(U.F,2);
+
+// なぞった跡(時間の進み)を持つ低解像度の場
+var GW=64,GH=64,field=new Float32Array(GW*GH),fbytes=new Uint8Array(GW*GH);
+
+var loaded=0;
+function load(src,unit,t){var im=new Image();im.onload=function(){gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,im);if(++loaded===2){loadEl.style.opacity=0;start();}};im.onerror=function(){loadEl.textContent='LOAD FAILED';};im.src=src;}
+load('../assets/time-slice/ts-0.jpg',0,T0);load('../assets/time-slice/ts-1.jpg',1,T1);
+
+var W=0,H=0,DPR=1;
+function resize(){DPR=Math.min(window.devicePixelRatio||1,2);W=Math.round(innerWidth*DPR);H=Math.round(innerHeight*DPR);cv.width=W;cv.height=H;gl.viewport(0,0,W,H);}
+addEventListener('resize',resize);resize();
+
+// 動画をどこに置くか: 横長画面は全面(cover)、縦長は横幅いっぱい+地平線を画面の58%に
+function layout(){
+  var sa=W/H,va=16/9;
+  if(sa>=va){var h=sa/va;return [0,(1-h)/2,1,h];}
+  var hh=sa/va;                     // 画面高さに対する動画の高さ
+  if(sa>1){ /* 横長だが16:9より細い: 高さに合わせて左右を切る */ var ww=va/sa;return [(1-ww)/2,0,ww,1];}
+  hh=Math.max(hh,.5);var ww2=hh*va/sa;// 小さすぎるときは拡大して左右を切る
+  var y0=.64-HORIZON*hh;return [(1-ww2)/2,y0,ww2,hh];
+}
+
+// 切り方: 1分ごとに入れ替わる。✦でずらす
+var NP=6,NAMES=['SWEEP','DIAGONAL','NIGHTFALL','WAVE','BLINDS','MIRROR'];
+var pOff=0,kSet=[1,1,1,1,1,1],dSet=[1,1,1,1,1,1];
+var QS=new URLSearchParams(location.search),FP=QS.has('p')?+QS.get('p'):-1,FS=QS.has('sec')?+QS.get('sec'):-1;
+function nowD(){return new Date();}
+function patFor(min){if(FP>=0)return FP%NP;var i=((min+pOff)%NP+NP)%NP;return i;}
+
+// 入力
+var down=false,lx=0,ly=0;
+function brush(x,y){var gx=x/innerWidth*GW,gy=y/innerHeight*GH,r=5.5;
+  for(var j=Math.max(0,gy-r|0);j<Math.min(GH,gy+r+1);j++)for(var i=Math.max(0,gx-r|0);i<Math.min(GW,gx+r+1);i++){
+    var d=((i-gx)*(i-gx)+(j-gy)*(j-gy))/(r*r);if(d<1){var k=j*GW+i;field[k]=Math.min(1,field[k]+.09*(1-d)*(1-d));}}}
+function seg(x0,y0,x1,y1){var n=Math.max(1,Math.ceil(Math.hypot(x1-x0,y1-y0)/6));for(var s=1;s<=n;s++)brush(x0+(x1-x0)*s/n,y0+(y1-y0)*s/n);}
+cv.addEventListener('pointerdown',function(e){if(window.APKit&&APKit.isUI(e.clientX,e.clientY))return;down=true;lx=e.clientX;ly=e.clientY;brush(lx,ly);e.preventDefault();});
+cv.addEventListener('pointermove',function(e){if(!down)return;seg(lx,ly,e.clientX,e.clientY);lx=e.clientX;ly=e.clientY;e.preventDefault();});
+addEventListener('pointerup',function(){down=false;});addEventListener('pointercancel',function(){down=false;});
+
+var lastMin=-1;
+function frame(){
+  var d=nowD(),sec=FS>=0?FS:d.getSeconds()+d.getMilliseconds()/1000,min=d.getHours()*60+d.getMinutes();
+  if(lastMin>=0&&min!==lastMin&&window.APKit&&APKit.toast)APKit.toast(NAMES[patFor(min)]);
+  lastMin=min;
+  var pa=patFor(min-1),pb=patFor(min);
+  var m=Math.min(1,sec/4);m=m*m*(3-2*m);       // 分が変わってから4秒で次の切り方へ
+  var ph=sec/60;                               // 1分で夕暮れが一巡り流れる
+  // 場をゆっくり戻す
+  for(var k=0;k<field.length;k++){var v=field[k];if(v>0){v*=.994;v-=.0006;if(v<0)v=0;field[k]=v;}fbytes[k]=v*255|0;}
+  gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,TF);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.LUMINANCE,GW,GH,0,gl.LUMINANCE,gl.UNSIGNED_BYTE,fbytes);
+  var L=layout();
+  gl.uniform2f(U.R,W,H);gl.uniform4f(U.L,L[0],L[1],L[2],L[3]);
+  gl.uniform1f(U.ph,ph);gl.uniform1f(U.mixP,m);
+  gl.uniform1f(U.pa,pa);gl.uniform1f(U.pb,pb);
+  gl.uniform1f(U.kA,kSet[pa]);gl.uniform1f(U.kB,kSet[pb]);gl.uniform1f(U.dA,dSet[pa]);gl.uniform1f(U.dB,dSet[pb]);
+  gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+  requestAnimationFrame(frame);
+}
+function start(){requestAnimationFrame(frame);}
+
+APKit.init({
+  canvas:cv, gifName:'time-slice-loop', clockFormat:'spec',
+  dock:true, autoHide:true, fullscreenButton:false,
+  buttons:[
+    {label:'✦',name:'mutate',onClick:function(){   // 切り方の並び・向き・細かさを変える
+      pOff=Math.floor(Math.random()*NP);
+      for(var i=0;i<NP;i++){kSet[i]=Math.random()<.35?2:1;dSet[i]=Math.random()<.5?-1:1;}
+      if(APKit.toast)APKit.toast(NAMES[patFor(nowD().getHours()*60+nowD().getMinutes())]);
+    }},
+    {label:'↻',name:'reset',onClick:function(){field.fill(0);pOff=0;kSet=[1,1,1,1,1,1];dSet=[1,1,1,1,1,1];}}
+  ]
+});
+showHint('場所ごとに、違う時刻の夕暮れ<br>1分ごとに切り方が変わる<br>なぞると、そこだけ時間が進む',8000);
+})();
+</script>
+</body>
+</html>
