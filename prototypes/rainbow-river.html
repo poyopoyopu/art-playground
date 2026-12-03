@@ -20,7 +20,7 @@
        ふだんの眺めも正面から左右に±24°ゆっくり回り込む。2本指で回す・つまんで寄る/引く(1本指の「割る」はそのまま)。離して8秒たつと、ゆっくり自動の眺めに戻る(触っている間と戻るまでは巡回を止める)。
      口パクとエラ(同日 おっちゃん「口パクパクはしないの？」「ランダムにだよ？」「えらもさ」): 口もエラも模様で描いてあるだけなので、あごを少し下げて口の線を暗くし、エラぶたの縁を外へ膨らませて暗くする。魚ごとにばらばらの間隔で、パクパク2回の少しあとにエラが2回開く。
      流れ(同日 おっちゃん「魚の流れが早いからわからんのよ」): 潜っている間は流れを2.5分の1の速さに(ふだんの眺めは1分でひと流れのまま)。
-     テスト用: ?diveflow=倍率(潜っている間に何倍遅くするか、既定2.5)、?mouth=0(口パク・エラを止める)、?shot=0〜4(潜っている間のカメラをその角度に止める。0横 1斜め前 2真上 3後ろ斜め 4下から)、?ev=1〜4(読み込み後すぐにその見どころ)、?fast=1(見どころの間隔を20秒に)、?n=匹数、?dpr=、?caust=揺れる光の倍率(0で消える)、?shade=0(群れの影を消す)、?fins=0(ひれを動かさない)、?dbg=1(__rrShade()で影の数字)。 -->
+     テスト用: ?diveflow=倍率(潜っている間に何倍遅くするか、既定2.5)、?mouth=0(エラを止める)、?jaw=1(やめた口パクを戻す)、?shot=0〜4(潜っている間のカメラをその角度に止める。0横 1斜め前 2真上 3後ろ斜め 4下から)、?ev=1〜4(読み込み後すぐにその見どころ)、?fast=1(見どころの間隔を20秒に)、?n=匹数、?dpr=、?caust=揺れる光の倍率(0で消える)、?shade=0(群れの影を消す)、?fins=0(ひれを動かさない)、?dbg=1(__rrShade()で影の数字)。 -->
 <html lang="ja">
 <head>
 <meta charset="utf-8">
@@ -78,6 +78,7 @@ const MODEL_URL = '../assets/rainbow-river/fish.glb';
 const FINS_URL = '../assets/rainbow-river/fins.bin';   // ひれの印(元データの _FIN/_PIV を写したもの。README参照)
 const FINS_ON = Q.get('fins') !== '0';                    // テスト用: ?fins=0 でひれを動かさない
 const MOUTH_ON = Q.get('mouth') !== '0';                  // テスト用: ?mouth=0 で口パク・エラを止める
+const JAW_ON = Q.get('jaw') === '1';                      // 口パクは2026/12/03 おっちゃん「口パク無しで」でやめた(エラだけ残す)。?jaw=1 で口パクを戻して見られる
 // 口先の位置(いちばん前のx)と口の高さ(口先の体長1.5%以内の頂点の高さの平均)を、形から測る
 function mouthOf(geo, len) {
   const pa = geo.attributes.position; let tip = -1e9;
@@ -221,13 +222,13 @@ function makeFishMaterial(srcMat, sw, isPlush, fin, mouth) {
     uDive: UDIVE, ...UWATER,
     uPivP: { value: new THREE.Vector3(...((fin && fin.pp) || [0, 0, 0])) }, uPivN: { value: new THREE.Vector3(...((fin && fin.pn) || [0, 0, 0])) },
     uFlutA: { value: isPlush ? 0.0 : 0.05 },
-    uTipX: { value: mouth ? mouth.tip : 0 }, uMouthY: { value: mouth ? mouth.y : 0 }, uMouthA: { value: (isPlush || !mouth || !MOUTH_ON) ? 0.0 : 1.0 },
+    uTipX: { value: mouth ? mouth.tip : 0 }, uMouthY: { value: mouth ? mouth.y : 0 }, uMouthA: { value: (isPlush || !mouth || !MOUTH_ON) ? 0.0 : 1.0 }, uJaw: { value: JAW_ON ? 1.0 : 0.0 },
     uBodyV: { value: (srcMat.userData && srcMat.userData.bodyV) || 0.0 }, uBodyH: { value: 0.5 / ((m.map && m.map.image && m.map.image.height) || 320) },
     uSat: { value: isPlush ? 1.0 : 1.3 }, uRimK: { value: 1.0 }, uRimSat: { value: 0.82 }, uTint: { value: isPlush ? 0.0 : 0.5 }
   };
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, m.userData.u);
-    sh.vertexShader = FISH_VERT_HEAD + 'uniform float uTipX, uMouthY, uMouthA;\nvarying float vDark;\n' + sh.vertexShader
+    sh.vertexShader = FISH_VERT_HEAD + 'uniform float uTipX, uMouthY, uMouthA, uJaw;\nvarying float vDark;\n' + sh.vertexShader
       .replace('#include <beginnormal_vertex>', `
         vec3 objectNormal = vec3(normal);
         // ひれ(2026/12/03 おっちゃん「やはりヒレかな、ホウボウとかせっかくのヒレが勿体無いよね」)
@@ -280,7 +281,7 @@ function makeFishMaterial(srcMat, sw, isPlush, fin, mouth) {
           float cyc = floor(tt);
           float on = step(0.25, fract(sin((cyc + sd) * 12.9898) * 43758.5453)) * uMouthA;
           float tc = fract(tt) * P, D = 1.8;
-          float mo = on * ((tc < D) ? (0.5 - 0.5 * cos(12.566371 * tc / D)) : 0.0);
+          float mo = uJaw * on * ((tc < D) ? (0.5 - 0.5 * cos(12.566371 * tc / D)) : 0.0);
           float tg = tc - 0.5;
           float go = on * ((tg > 0.0 && tg < D) ? (0.5 - 0.5 * cos(12.566371 * tg / D)) : 0.0);
           // あご: 口先(体長の12%)の、口の高さより下が下がる(2026/12/03 おっちゃん「違いがわからんな　早いからかな」→ 下がりを体長の2.8%→6%、1回を約0.55→0.9秒に)
