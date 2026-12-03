@@ -14,7 +14,8 @@
        150秒で川の中を下流へ進んで上流へ戻り、横・前・斜めへゆっくり回り込む。マグロは目の前を横切る。潜っている間は「ほどける→並び直す」と「潜る」は出さない(見どころはマグロと逆流だけ)。次に開いたときも覚えている。?dive=1/0) / ↻ 元の川に戻す。
      水の表現(2026/12/03 おっちゃん「Dに進んでくれ」): 魚の体に水面からの揺れる光の網目が映る(潜るほど強い)/遠い魚ほど赤→緑の順に色が抜けて深い青に沈む/
        潜るほど背景が深い青になり、上からの光の筋がゆらゆら揺れる。丸いボケ玉は使わない。
-     テスト用: ?ev=1〜4(読み込み後すぐにその見どころ)、?fast=1(見どころの間隔を20秒に)、?n=匹数、?dpr=、?caust=揺れる光の倍率(0で消える)。 -->
+     群れの影(同日 おっちゃん「ただ上から被せてるだけでしょ？」→「普通で」): 上にいる魚(とクロマグロ)が日の光をさえぎり、群れの下側・内側の魚ほど暗くなり、揺れる光の網目も届かない。毎コマ全部の魚で数え直す。
+     テスト用: ?ev=1〜4(読み込み後すぐにその見どころ)、?fast=1(見どころの間隔を20秒に)、?n=匹数、?dpr=、?caust=揺れる光の倍率(0で消える)、?shade=0(群れの影を消す)、?dbg=1(__rrShade()で影の数字)。 -->
 <html lang="ja">
 <head>
 <meta charset="utf-8">
@@ -67,6 +68,7 @@ const Q = new URLSearchParams(location.search);
 const FAST = Q.get('fast') === '1';
 const FORCE_EV = Q.has('ev') ? +Q.get('ev') : -1;
 const CAUST_MUL = Q.has('caust') ? +Q.get('caust') : 1;   // テスト用: 揺れる光の強さの倍率(0で消える)
+const SHADE_ON = Q.get('shade') !== '0';                   // テスト用: ?shade=0 で群れの影を消す
 const MODEL_URL = '../assets/rainbow-river/fish.glb';
 
 // ---------- 画面 ----------
@@ -141,6 +143,8 @@ varying vec3 vRim;
 varying float vGlint;
 varying vec3 vRrW;      // 世界での位置(水の光と、遠くほど青く沈む色に使う)
 varying vec3 vRrN;      // 世界での面の向き
+attribute float iShade; // 群れの影(1=日なた、0=上の魚にさえぎられて暗い)
+varying float vShade;
 float rrH(float x){
   float s = clamp((uSnout - x) / uLen, 0.0, 1.0);
   float A = uEnv.x + uEnv.y*s + uEnv.z*s*s;
@@ -164,6 +168,7 @@ uniform float uWT, uCaust, uAbsNear, uAbsK;
 uniform vec3 uDeep;
 varying vec3 vRrW;
 varying vec3 vRrN;
+varying float vShade;
 // 日の光の向き(sun と同じ)と、それに直角な2本の向き
 const vec3 RR_S = vec3(0.2696, 0.7704, 0.5778);
 const vec3 RR_E1 = vec3(-0.9439, 0.3304, 0.0);
@@ -208,7 +213,8 @@ function makeFishMaterial(srcMat, sw, isPlush) {
           vec3 objectTangent = vec3(tangent.xyz);
         #endif
         vRim = rrHsv(iHue, uRimSat, 1.0);
-        vGlint = iSwim.w;`)
+        vGlint = iSwim.w;
+        vShade = iShade;`)
       .replace('#include <begin_vertex>', `vec3 transformed = vec3(position); transformed.z += rrH(position.x);
         #ifdef USE_INSTANCING
           mat4 rrM = modelMatrix * instanceMatrix;
@@ -235,9 +241,11 @@ function makeFishMaterial(srcMat, sw, isPlush) {
           // 揺れる光: 日の光の側を向いた面ほど、網目の光が強く映る。浅い所(上)ほど少し強い
           float rrUp = clamp(dot(normalize(vRrN), RR_S) * 0.85 + 0.15, 0.0, 1.0);
           float rrDepth = 0.65 + 0.5 * smoothstep(-7.0, 7.0, vRrW.y);
-          totalEmissiveRadiance += diffuseColor.rgb * vec3(0.8, 1.0, 1.08) * rrCaust(vRrW, uWT) * rrUp * rrDepth * uCaust;
+          totalEmissiveRadiance += diffuseColor.rgb * vec3(0.8, 1.0, 1.08) * rrCaust(vRrW, uWT) * rrUp * rrDepth * uCaust * vShade * vShade;
         }`)
       .replace('#include <opaque_fragment>', `{
+          // 群れの影: 上の魚に日の光をさえぎられた魚は、光の当たる分(拡散・反射)だけ暗くなる。縁の虹色と網目の光は別に扱う
+          outgoingLight = (totalDiffuse + totalSpecular) * mix(0.24, 1.0, vShade) + totalEmissiveRadiance;
           // 遠くほど青く沈む: 赤→緑→青の順に吸われ、深い水の色が足される
           float rrD = max(length(vRrW - cameraPosition) - uAbsNear, 0.0);
           vec3 rrA = exp(-rrD * uAbsK * vec3(1.0, 0.42, 0.2));
@@ -245,7 +253,7 @@ function makeFishMaterial(srcMat, sw, isPlush) {
         }
         #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => 'rr-fish-3';
+  m.customProgramCacheKey = () => 'rr-fish-4';
   return m;
 }
 
@@ -255,7 +263,7 @@ let N = 0;                      // 魚の数
 const species = [];             // {mesh, sw, count, used, len, hueFrac, role}
 let P, V, F, U, OFF;            // 位置・速度・向き・背中・指でずらした量 (Float32Array, 3*N)
 let slotOf, fishAt, keyOf, spOf, instOf, scaleOf, cycOf, freqOf, bendOf, prevU, hueOf, glintOf;
-let lenOf, HX, HY, HZ, SEP, cellIdx, cellOf;   // 見た目の長さ・ぶつからないための押し合い・近所を探す格子
+let lenOf, HX, HY, HZ, SEP, cellIdx, cellOf, shadeOf;   // 見た目の長さ・ぶつからないための押し合い・近所を探す格子
 let NS = 0;                     // 帯の上の席の数(=N)
 let slotU, slotR, slotTh, slotW;// 席の位置(帯に沿う位置, 断面の半径, 角度, 回る速さ)
 let predator = null;            // クロマグロ
@@ -429,7 +437,7 @@ async function init() {
   P = new Float32Array(N*3); V = new Float32Array(N*3); F = new Float32Array(N*3); U = new Float32Array(N*3); OFF = new Float32Array(N*3);
   slotOf = new Int32Array(N); fishAt = new Int32Array(N); keyOf = new Float32Array(N); spOf = new Uint16Array(N); instOf = new Uint16Array(N);
   scaleOf = new Float32Array(N); cycOf = new Float32Array(N); freqOf = new Float32Array(N); bendOf = new Float32Array(N); prevU = new Float32Array(N);
-  hueOf = new Float32Array(N); glintOf = new Float32Array(N); lenOf = new Float32Array(N); HX = new Float32Array(N); HY = new Float32Array(N); HZ = new Float32Array(N); SEP = new Float32Array(N*3); cellIdx = new Int32Array(N); cellOf = new Int32Array(N);
+  hueOf = new Float32Array(N); glintOf = new Float32Array(N); lenOf = new Float32Array(N); HX = new Float32Array(N); HY = new Float32Array(N); HZ = new Float32Array(N); SEP = new Float32Array(N*3); cellIdx = new Int32Array(N); cellOf = new Int32Array(N); shadeOf = new Float32Array(N).fill(1);
   let fi = 0;
   const bandTotal = groups.filter(g => !g.plush).reduce((s, g) => s + g.count, 0);
   groups.forEach((g, si) => {
@@ -443,12 +451,13 @@ async function init() {
     const mat = makeFishMaterial(g.mesh.material, sw, !!g.plush);
     const iSwim = new THREE.InstancedBufferAttribute(new Float32Array(g.count * 4), 4); iSwim.setUsage(THREE.DynamicDrawUsage);
     const iHue = new THREE.InstancedBufferAttribute(new Float32Array(g.count), 1); iHue.setUsage(THREE.DynamicDrawUsage);
-    geo.setAttribute('iSwim', iSwim); geo.setAttribute('iHue', iHue);
+    const iShade = new THREE.InstancedBufferAttribute(new Float32Array(g.count).fill(1), 1); iShade.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('iSwim', iSwim); geo.setAttribute('iHue', iHue); geo.setAttribute('iShade', iShade);
     const im = new THREE.InstancedMesh(geo, mat, g.count);
     im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     im.frustumCulled = false;
     scene.add(im);
-    const lo = { mesh: im, iSwim, iHue, c: 0 };
+    const lo = { mesh: im, iSwim, iHue, iShade, c: 0 };
     // 近くに来た魚用(元の細かい形)。同じ見た目の設定を使う
     let hi = null;
     const hm = hiOf[g.mesh.name];
@@ -457,11 +466,12 @@ async function init() {
       const hg = hm.geometry;
       const hs = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4); hs.setUsage(THREE.DynamicDrawUsage);
       const hh_ = new THREE.InstancedBufferAttribute(new Float32Array(cap), 1); hh_.setUsage(THREE.DynamicDrawUsage);
-      hg.setAttribute('iSwim', hs); hg.setAttribute('iHue', hh_);
+      const hsh = new THREE.InstancedBufferAttribute(new Float32Array(cap).fill(1), 1); hsh.setUsage(THREE.DynamicDrawUsage);
+      hg.setAttribute('iSwim', hs); hg.setAttribute('iHue', hh_); hg.setAttribute('iShade', hsh);
       const him = new THREE.InstancedMesh(hg, mat, cap);
       him.instanceMatrix.setUsage(THREE.DynamicDrawUsage); him.frustumCulled = false; him.count = 0;
       scene.add(him);
-      hi = { mesh: him, iSwim: hs, iHue: hh_, c: 0, cap };
+      hi = { mesh: him, iSwim: hs, iHue: hh_, iShade: hsh, c: 0, cap };
     }
     const sp = { mesh: im, iSwim, iHue, lo, hi, sw, count: g.count, len, plush: !!g.plush, name: g.mesh.name };
     species.push(sp);
@@ -504,7 +514,7 @@ async function init() {
     mat.userData.u.uRimK.value = 0.55; mat.userData.u.uRimSat.value = 0.15; mat.userData.u.uSat.value = 1.1; mat.userData.u.uTint.value = 0.0;
     const geo = tuna.mesh.geometry;
     const iSwim = new THREE.InstancedBufferAttribute(new Float32Array(4), 4); iSwim.setUsage(THREE.DynamicDrawUsage);
-    geo.setAttribute('iSwim', iSwim); geo.setAttribute('iHue', new THREE.InstancedBufferAttribute(new Float32Array(1), 1));
+    geo.setAttribute('iSwim', iSwim); geo.setAttribute('iHue', new THREE.InstancedBufferAttribute(new Float32Array(1), 1)); geo.setAttribute('iShade', new THREE.InstancedBufferAttribute(new Float32Array([1]), 1));
     const im = new THREE.InstancedMesh(geo, mat, 1); im.frustumCulled = false; im.visible = false;
     scene.add(im);
     predator = { mesh: im, iSwim, sw, len: sw.length, active: false, p: new THREE.Vector3(), f: new THREE.Vector3(1,0,0), cyc: 0, t: 0, dur: 7, a: new THREE.Vector3(), b: new THREE.Vector3() };
@@ -753,6 +763,7 @@ function bodyR(i3, i, dx, dy, dz) {   // 単位ベクトル(dx,dy,dz)の向き�
 if (Q.has('dbg')) window.__rrOverlap = () => { let n = 0, m = 0; for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) {
   const ex = P[i*3]-P[j*3], ey = P[i*3+1]-P[j*3+1], ez = P[i*3+2]-P[j*3+2]; const d = Math.hypot(ex, ey, ez); if (d > 1.4 || d < 1e-6) continue;
   const need = bodyR(i*3, i, ex/d, ey/d, ez/d) + bodyR(j*3, j, ex/d, ey/d, ez/d); if (d < need * 0.7) n++; else if (d < need) m++; } return [n, m, N]; };
+if (Q.has('dbg')) window.__rrShade = () => { let mn = 1, sum = 0, dark = 0; for (let i = 0; i < N; i++) { const v = shadeOf[i]; mn = Math.min(mn, v); sum += v; if (v < 0.6) dark++; } return [+mn.toFixed(3), +(sum / N).toFixed(3), dark, N]; };
 function separate() {
   SEP.fill(0); cellCnt.fill(0);
   for (let i = 0; i < N; i++) {
@@ -783,6 +794,48 @@ function separate() {
         SEP[j3] -= nx * push; SEP[j3+1] -= ny * push; SEP[j3+2] -= nz * push;
       }
     }
+  }
+}
+
+// ---------- 群れの影(2026/12/03 おっちゃん「ただ上から被せてるだけでしょ？」→「普通で」) ----------
+// 魚ごとに、日の光の来る向きへ線をのばし、その線のそばにいる魚(とクロマグロ)を数える。さえぎる魚が多いほど暗くなり、揺れる光の網目も届かない。
+// 近い魚を探す格子は、突き抜け防止(separate)で作ったものをそのまま使う。毎コマ全部の魚を数え直す(普通版)
+const SUN_X = 0.2696, SUN_Y = 0.7704, SUN_Z = 0.5778;   // 日の光の来る向き(sun と同じ。シェーダーの RR_S)
+const SH_LMAX = 3.6, SH_STEP = 0.55, SH_K = 1.25;
+function castShadows(dt) {
+  const ks = 1 - Math.exp(-dt * 5);
+  const pa = predator && predator.active;
+  const tr = TUNA_L * 0.22;
+  for (let i = 0; i < N; i++) {
+    const i3 = i * 3, x = P[i3], y = P[i3+1], z = P[i3+2];
+    let occ = 0, lastH = -1;
+    for (let st = 1; st * SH_STEP <= SH_LMAX + 0.01; st++) {
+      const a = st * SH_STEP;
+      const h = cellHash(Math.floor((x + SUN_X * a) / CELL), Math.floor((y + SUN_Y * a) / CELL), Math.floor((z + SUN_Z * a) / CELL));
+      if (h === lastH) continue; lastH = h;
+      for (let q = cellStart[h], qe = cellStart[h+1]; q < qe; q++) {
+        const j = cellIdx[q]; if (j === i) continue;
+        const j3 = j * 3;
+        const dx = P[j3] - x, dy = P[j3+1] - y, dz = P[j3+2] - z;
+        const al = dx * SUN_X + dy * SUN_Y + dz * SUN_Z;
+        if (al < 0.06 || al > SH_LMAX) continue;
+        const r = Math.max(HX[j], HY[j]) * 1.15 + al * 0.08;   // 遠い魚の影ほど、ぼけて広がる
+        const pr2 = dx*dx + dy*dy + dz*dz - al * al;
+        if (pr2 >= r * r) continue;
+        const f = 1 - Math.sqrt(Math.max(pr2, 0)) / r;
+        occ += f * f * (1 - 0.55 * al / SH_LMAX);
+      }
+    }
+    if (pa) {   // クロマグロの大きな影
+      const dx = predator.p.x - x, dy = predator.p.y - y, dz = predator.p.z - z;
+      const al = dx * SUN_X + dy * SUN_Y + dz * SUN_Z;
+      if (al > 0.1 && al < SH_LMAX * 2) {
+        const r = tr + al * 0.07, pr2 = dx*dx + dy*dy + dz*dz - al * al;
+        if (pr2 < r * r) { const f = 1 - Math.sqrt(Math.max(pr2, 0)) / r; occ += 2.2 * f * f; }
+      }
+    }
+    const tgt = Math.exp(-occ * SH_K);
+    shadeOf[i] += (tgt - shadeOf[i]) * ks;
   }
 }
 
@@ -848,6 +901,7 @@ function step(dt) {
   const flowSp = riverLen / PERIOD * Math.abs(flowDir);
 
   separate();
+  if (SHADE_ON) castShadows(dt);
   let hiUsed = 0;
   for (const sp of species) { sp.lo.c = 0; if (sp.hi) sp.hi.c = 0; }
   for (let i = 0; i < N; i++) {
@@ -965,11 +1019,12 @@ function step(dt) {
     const sa = T.iSwim.array, o4 = k * 4;
     sa[o4] = cycOf[i]; sa[o4+1] = amp; sa[o4+2] = bendOf[i]; sa[o4+3] = glintOf[i];
     T.iHue.array[k] = hueOf[i];
+    T.iShade.array[k] = shadeOf[i];
   }
   for (const sp of species) for (const T of [sp.lo, sp.hi]) {
     if (!T) continue;
     T.mesh.count = T.c;
-    T.mesh.instanceMatrix.needsUpdate = true; T.iSwim.needsUpdate = true; T.iHue.needsUpdate = true;
+    T.mesh.instanceMatrix.needsUpdate = true; T.iSwim.needsUpdate = true; T.iHue.needsUpdate = true; T.iShade.needsUpdate = true;
   }
   if (predator && predator.active) {
     const p = predator, s = TUNA_L / p.len;
