@@ -106,3 +106,15 @@
 - 最初は画像の帯の下を塗り広げたが、ひれは「四角い板に、形の外を透明にした絵」なので、四角の中の透明まで塗ってしまい、ひれに切れ端がくっ付いた(おっちゃん「ヒレに変なのがくっ付いたよ」)。画像を塗るやり方はやめた
 - 今のやり方: 画像も頂点も元のまま。JSONだけ書き換え、サンプラーを CLAMP にし、各マテリアルの extras.bodyV に帯の下端(0..1)を入れる。ページは、帯の中を読む所だけ不透明として扱い、帯の端の半ドット内側までしか読まない(ひれの島は帯より下なので変わらない)
 - 頂点は触っていないので fins.bin はそのまま使える。`fish.glb` を作り直したら、`python3 assets/rainbow-river/fix_seams.py 元.glb fish.glb` をもう一度かけること
+
+## 魚キットの14種 fish2.glb / fins2.bin(2026-12-04 追加)
+
+おっちゃんが2026-11-13にリポジトリへ入れた `assets/fish-kit/`(なちゃっと氏のFish Kit、CC0 1.0)から、`fish.glb` に無い14種を同じ作りでまとめたもの(約1.2MB)。ページは `fish.glb` と両方を読む(読めなければ今までの魚だけで動く)。
+- 入っている種(色相/匹数の目安): madai 8.9/6・kasago 20.7/4・shibudai 23.5/5・mebaru 32.5/4・kurodai 35.3/4・isaki 36.1/4・magochi 36.2/4・isaki_young 37.0/4・kamasu 40.3/4・aji 53.7/4・suzuki 200/4・tachiuo 205/2・onagagure 212.4/4・kuchibuto 215/4
+- 遠く用(role: band)はキットの `_lo.glb`(約700面)、近く用(`_hi`、role: hi)はキットの元の形(約5000面)。テクスチャは1024×640→512×320のWebP(2つの形で共有)。_FIN/_PIVは外し、EXT_meshopt_compressionで圧縮
+- 色相は fish.glb と同じ測り方(彩度×明るさ上位25%の画素の色相の円平均)。スズキ・タチウオ・クチブト(灰色・銀で色がまとまらない)は手で青の側(イワシの群れのあたり)に置いた。オナガグレは測った値のまま(212°)
+- 作り方: `make-fish2/prep.py`(色相を測り、テクスチャを縮める)→ `make-fish2/build2.mjs`(npm の @gltf-transform/core・extensions・functions・meshoptimizer)→ `python3 fix_seams.py fish2_raw.glb fish2.glb` → `node make-fins/dump.mjs fish2.glb m2.json m2.bin` → m2.json の遠く用の base を `<id>_lo` に書き換え → `python3 make-fins/build_fins.py m2.json m2.bin assets/fish-kit/fish fins2.bin`(遠く用は `_lo.glb`、近く用は元の形から写すので、ずれは最大0.05mm)
+
+## タップしたときの名前と説明 notes.js(2026-12-04 追加)
+
+潜っている間に魚をタップすると出す、和名とひとこと説明(98件: 帯の魚・ぬいぐるみ2つ・クロマグロ・アオリイカ)。キーはノード名。説明は図鑑で広く知られていることだけを短く書いた
