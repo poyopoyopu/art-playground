@@ -78,12 +78,13 @@ const MODEL_URL = '../assets/rainbow-river/fish.glb';
 const FINS_URL = '../assets/rainbow-river/fins.bin';   // ひれの印(元データの _FIN/_PIV を写したもの。README参照)
 const FINS_ON = Q.get('fins') !== '0';                    // テスト用: ?fins=0 でひれを動かさない
 const MOUTH_ON = Q.get('mouth') !== '0';                  // テスト用: ?mouth=0 で口パク・エラを止める
-const JAW_ON = Q.get('jaw') === '1';
+const JAW_ON = Q.get('jaw') === '1';                      // 口パクは2026/12/03 おっちゃん「口パク無しで」でやめた(エラだけ残す)。?jaw=1 で口パクを戻して見られる
 // 魚の大きさの差(2026/12/03 おっちゃん「観賞魚がデカすぎるかな　金魚とかさ」「それを言ったらアジとかもか」)
-//  観賞魚だけ縮めるのをやめ、全部の魚を実物の長さ(fish.glbのswim.length、m)に合わせて差を広げた。見た目の長さ = 0.603 × 実物の長さ^SIZE_POW
-//  1mのキハダは今まで通り。前は0.24乗(ネオンテトラとキハダで約2.2倍)→0.45乗(約4.5倍)。?sz=乗数 で試せる(0.24で前と同じ)
+//  観賞魚だけ縮めるのをやめ、全部の魚を実物の長さ(fish.glbのswim.length、m)に合わせて差を広げた。見た目の長さ = 0.603 × 実物の長さ^乗数(1mのキハダはどちらも同じ)
+//  → 実機で「やっぱり迫力が無くなるのか」(小さい魚の所が帯がスカスカに)→「眺めは迫力、潜ると実物寄り」を選択:
+//    ふだんの眺めは前の0.24乗(ネオンテトラとキハダで約2.2倍、帯が太い)、潜っている間は0.45乗(約4.5倍)。潜る・上がるに合わせてなめらかに変わる
+//  ?sz=乗数 で潜っている間の乗数を試せる
 const SIZE_POW = Q.has('sz') ? Math.min(1, Math.max(0, +Q.get('sz') || 0.45)) : 0.45;
-                      // 口パクは2026/12/03 おっちゃん「口パク無しで」でやめた(エラだけ残す)。?jaw=1 で口パクを戻して見られる
 // 口先の位置(いちばん前のx)と口の高さ(口先の体長1.5%以内の頂点の高さの平均)を、形から測る
 function mouthOf(geo, len) {
   const pa = geo.attributes.position; let tip = -1e9;
@@ -366,6 +367,7 @@ let N = 0;                      // 魚の数
 const species = [];             // {mesh, sw, count, used, len, hueFrac, role}
 let P, V, F, U, OFF;            // 位置・速度・向き・背中・指でずらした量 (Float32Array, 3*N)
 let slotOf, fishAt, keyOf, spOf, instOf, scaleOf, cycOf, freqOf, bendOf, prevU, hueOf, glintOf;
+let scaleA, scaleB, HXU, HYU, HZU, sizeW = 0;   // 大きさ: ふだんの眺め(A)と潜っている間(B)、大きさ1あたりの体の半径
 let lenOf, HX, HY, HZ, SEP, cellIdx, cellOf, shadeOf, seedOf;   // 見た目の長さ・ぶつからないための押し合い・近所を探す格子
 let NS = 0;                     // 帯の上の席の数(=N)
 let slotU, slotR, slotTh, slotW;// 席の位置(帯に沿う位置, 断面の半径, 角度, 回る速さ)
@@ -559,7 +561,7 @@ async function init() {
   P = new Float32Array(N*3); V = new Float32Array(N*3); F = new Float32Array(N*3); U = new Float32Array(N*3); OFF = new Float32Array(N*3);
   slotOf = new Int32Array(N); fishAt = new Int32Array(N); keyOf = new Float32Array(N); spOf = new Uint16Array(N); instOf = new Uint16Array(N);
   scaleOf = new Float32Array(N); cycOf = new Float32Array(N); freqOf = new Float32Array(N); bendOf = new Float32Array(N); prevU = new Float32Array(N);
-  hueOf = new Float32Array(N); glintOf = new Float32Array(N); lenOf = new Float32Array(N); HX = new Float32Array(N); HY = new Float32Array(N); HZ = new Float32Array(N); SEP = new Float32Array(N*3); cellIdx = new Int32Array(N); cellOf = new Int32Array(N); shadeOf = new Float32Array(N).fill(1); seedOf = Float32Array.from({ length: N }, () => Math.random());
+  hueOf = new Float32Array(N); glintOf = new Float32Array(N); lenOf = new Float32Array(N); scaleA = new Float32Array(N); scaleB = new Float32Array(N); HXU = new Float32Array(N); HYU = new Float32Array(N); HZU = new Float32Array(N); HX = new Float32Array(N); HY = new Float32Array(N); HZ = new Float32Array(N); SEP = new Float32Array(N*3); cellIdx = new Int32Array(N); cellOf = new Int32Array(N); shadeOf = new Float32Array(N).fill(1); seedOf = Float32Array.from({ length: N }, () => Math.random());
   let fi = 0;
   const bandTotal = groups.filter(g => !g.plush).reduce((s, g) => s + g.count, 0);
   groups.forEach((g, si) => {
@@ -597,17 +599,21 @@ async function init() {
     }
     const sp = { mesh: im, iSwim, iHue, lo, hi, sw, count: g.count, len, plush: !!g.plush, name: g.mesh.name };
     species.push(sp);
-    // 見た目の長さ: 実物の大きさの差を残す(マグロもネオンテトラも同じ川で泳げるように、差は縮めてある。SIZE_POW)
-    // ぬいぐるみは、まわりの魚と同じくらいに(2026/12/03 「ぬいぐるみがデカすぎて目立つね」0.62→0.36、大きさの差を広げたのに合わせて0.36→0.28)
-    const baseL = g.plush ? 0.28 : Math.min(0.62, Math.max(0.11, 0.603 * Math.pow(len, SIZE_POW)));
+    // 見た目の長さ: 実物の大きさの差を残す(マグロもネオンテトラも同じ川で泳げるように、差は縮めてある)。A=ふだんの眺め、B=潜っている間(SIZE_POW)
+    // ぬいぐるみは、まわりの魚と同じくらいに(2026/12/03 「ぬいぐるみがデカすぎて目立つね」0.62→0.36。潜っている間は小さい魚に合わせて0.28)
+    const baseA = g.plush ? 0.36 : Math.min(0.62, Math.max(0.27, 0.41 * Math.pow(len / 0.2, 0.24)));
+    const baseB = g.plush ? 0.28 : Math.min(0.62, Math.max(0.11, 0.603 * Math.pow(len, SIZE_POW)));
     for (let k = 0; k < g.count; k++, fi++) {
       spOf[fi] = si; instOf[fi] = k;
-      scaleOf[fi] = baseL * rand(0.86, 1.14) / len;
+      const rs = rand(0.86, 1.14) / len;
+      scaleA[fi] = baseA * rs; scaleB[fi] = baseB * rs;
+      scaleOf[fi] = scaleA[fi];
       lenOf[fi] = scaleOf[fi] * len;
-      // 体の大きさ(縦・横・厚みの半分)。ひれ先が少し触れるのは許す
-      HX[fi] = (bb.max.x - bb.min.x) * 0.5 * scaleOf[fi] * 0.9;
-      HY[fi] = (bb.max.y - bb.min.y) * 0.5 * scaleOf[fi] * 0.88;
-      HZ[fi] = Math.max((bb.max.z - bb.min.z) * 0.5 * scaleOf[fi], 0.02);
+      // 体の大きさ(縦・横・厚みの半分)。ひれ先が少し触れるのは許す。大きさが変わるので、大きさ1あたりの値を持っておく(sizeBlend)
+      HXU[fi] = (bb.max.x - bb.min.x) * 0.5 * 0.9;
+      HYU[fi] = (bb.max.y - bb.min.y) * 0.5 * 0.88;
+      HZU[fi] = (bb.max.z - bb.min.z) * 0.5;
+      HX[fi] = HXU[fi] * scaleOf[fi]; HY[fi] = HYU[fi] * scaleOf[fi]; HZ[fi] = Math.max(HZU[fi] * scaleOf[fi], 0.02);
       // 色の順番の鍵: 種の順位に少し幅を持たせ、となりの種と少し混ざる
       keyOf[fi] = g.rank + rand(-0.15, 1.15);
       hueOf[fi] = g.plush ? g.hueFrac * 0.83 : ((g.start + k + 0.5) / bandTotal) * 0.83;
@@ -667,6 +673,15 @@ function sortFishIntoSlots() {
 const PERIOD = 60;           // 帯の上の席が1周する秒数
 // 潜っている間は流れを遅くする(2026/12/03 おっちゃん「魚の流れが早いからわからんのよ」。口パク・エラを見られるように)。?diveflow= で倍率を変えられる(テスト用)
 const DIVE_SLOW = Q.has('diveflow') ? Math.max(1, +Q.get('diveflow')) : 2.5;
+// 潜る・上がるに合わせて、魚の大きさを A(ふだん)↔B(潜っている間)へなめらかに変える。押し合いの半径も合わせる
+function sizeBlend(w) {
+  if (!scaleA || Math.abs(w - sizeW) < 0.004) return;
+  sizeW = w;
+  for (let i = 0; i < N; i++) {
+    const s = scaleA[i] + (scaleB[i] - scaleA[i]) * w;
+    scaleOf[i] = s; HX[i] = HXU[i] * s; HY[i] = HYU[i] * s; HZ[i] = Math.max(HZU[i] * s, 0.02);
+  }
+}
 function periodNow() { return PERIOD * (1 + (DIVE_SLOW - 1) * diveW); }
 let flowPhase = 0;           // 0..1
 let flowDir = 1, flowDirTo = 1;
@@ -897,6 +912,7 @@ function updateCamera(time, dt) {
   let w = 0;
   // 潜りっぱなし(🐟ボタン): 川の中を行ったり来たりしながら、いろいろな角度から群れを見る
   diveW += ((diveMode ? 1 : 0) - diveW) * (1 - Math.exp(-dt * 0.45));
+  sizeBlend(diveW);
   if (diveW > 0.002) {
     if (!manualNow) diveClock += dt;
     const T = diveClock;
