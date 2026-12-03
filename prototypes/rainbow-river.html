@@ -59,6 +59,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { MeshoptDecoder } from '../assets/vendor/meshopt/meshopt_decoder.module.js';
 
 const Q = new URLSearchParams(location.search);
 const FAST = Q.get('fast') === '1';
@@ -133,16 +134,19 @@ float rrH(float x){
 }
 vec3 rrHsv(float h, float s, float v){ vec3 k = clamp(abs(mod(h*6.0+vec3(0.0,4.0,2.0),6.0)-3.0)-1.0, 0.0, 1.0); return v*mix(vec3(1.0), k, s); }
 `;
+// 潜っている度合い(0..1)。潜るほど虹の細工を弱めて、魚本来の色に戻す
+const UDIVE = { value: 0 };
 function makeFishMaterial(srcMat, sw, isPlush) {
   const m = new THREE.MeshStandardMaterial({
     map: srcMat.map || null, color: 0xffffff, roughness: isPlush ? 0.9 : 0.42, metalness: isPlush ? 0.0 : 0.12,
-    side: THREE.DoubleSide, alphaTest: 0.5, transparent: false, envMapIntensity: 0.7
+    side: THREE.DoubleSide, alphaTest: 0.5, alphaToCoverage: true, transparent: false, envMapIntensity: 0.7
   });
-  if (m.map) { m.map.colorSpace = THREE.SRGBColorSpace; m.map.anisotropy = 4; }
+  if (m.map) { m.map.colorSpace = THREE.SRGBColorSpace; m.map.anisotropy = 8; }
   const env = sw.env || [0.02, -0.08, 0.16];
   m.userData.u = {
     uSnout: { value: sw.snout ?? 0.1 }, uLen: { value: sw.length ?? 0.2 }, uLam: { value: sw.lambda ?? 0.95 },
     uAmp: { value: (sw.amp ?? 0.7) * (isPlush ? 0.5 : 1) }, uEnv: { value: new THREE.Vector3(env[0], env[1], env[2]) },
+    uDive: UDIVE,
     uSat: { value: isPlush ? 1.0 : 1.3 }, uRimK: { value: 1.0 }, uRimSat: { value: 0.82 }, uTint: { value: isPlush ? 0.0 : 0.5 }
   };
   m.onBeforeCompile = (sh) => {
@@ -159,24 +163,24 @@ function makeFishMaterial(srcMat, sw, isPlush) {
         vRim = rrHsv(iHue, uRimSat, 1.0);
         vGlint = iSwim.w;`)
       .replace('#include <begin_vertex>', `vec3 transformed = vec3(position); transformed.z += rrH(position.x);`);
-    sh.fragmentShader = `uniform float uSat, uRimK, uTint;\nvarying vec3 vRim;\nvarying float vGlint;\n` + sh.fragmentShader
+    sh.fragmentShader = `uniform float uSat, uRimK, uTint, uDive;\nvarying vec3 vRim;\nvarying float vGlint;\n` + sh.fragmentShader
       .replace('#include <map_fragment>', `#include <map_fragment>
         {
           // 銀色(彩度の低い)うろこほど、川の虹の色を映す
           float lum = dot(diffuseColor.rgb, vec3(0.299,0.587,0.114));
           float mx = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), mn = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
           float sat = (mx - mn) / max(mx, 1e-3);
-          diffuseColor.rgb = max(mix(vec3(lum), diffuseColor.rgb, uSat), 0.0);
-          diffuseColor.rgb = mix(diffuseColor.rgb, vRim * (lum * 1.35 + 0.04), uTint * smoothstep(0.55, 0.05, sat));
+          diffuseColor.rgb = max(mix(vec3(lum), diffuseColor.rgb, mix(uSat, min(uSat, 1.08), uDive)), 0.0);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vRim * (lum * 1.35 + 0.04), uTint * (1.0 - 0.92*uDive) * smoothstep(0.55, 0.05, sat));
         }`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         {
           float rimF = 1.0 - abs(dot(normalize(normal), normalize(vViewPosition)));
           rimF = rimF*rimF*rimF;
-          totalEmissiveRadiance += vRim * (0.05 + 0.85*rimF) * uRimK + vRim * vGlint * (0.25 + 0.9*rimF);
+          totalEmissiveRadiance += vRim * (0.05 + 0.85*rimF) * uRimK * (1.0 - 0.8*uDive) + vRim * vGlint * (0.25 + 0.9*rimF);
         }`);
   };
-  m.customProgramCacheKey = () => 'rr-fish-1';
+  m.customProgramCacheKey = () => 'rr-fish-2';
   return m;
 }
 
@@ -273,7 +277,7 @@ const barEl = document.getElementById('bar'), lsEl = document.getElementById('ls
 async function fetchWithProgress(url) {
   const res = await fetch(url);
   if (!res.ok) throw new Error('HTTP ' + res.status);
-  const total = +res.headers.get('content-length') || 3700000;
+  const total = +res.headers.get('content-length') || 6100000;
   if (!res.body || !res.body.getReader) { const b = await res.arrayBuffer(); barEl.style.width = '80%'; return b; }
   const reader = res.body.getReader(); const chunks = []; let got = 0;
   for (;;) {
@@ -286,20 +290,46 @@ async function fetchWithProgress(url) {
 }
 
 function rand(a, b) { return a + Math.random() * (b - a); }
+// 圧縮で整数になった形を、元の大きさ(メートル)の小数に戻す(泳ぎの値がメートルなので)
+function bakeGeometry(mesh) {
+  const src = mesh.geometry, m4 = mesh.matrixWorld, nm = new THREE.Matrix3().getNormalMatrix(m4);
+  const g = new THREE.BufferGeometry(), v = new THREE.Vector3(), w2 = new THREE.Vector2();
+  const pos = src.attributes.position, n = pos.count;
+  const P = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) { v.fromBufferAttribute(pos, i).applyMatrix4(m4); P[i*3] = v.x; P[i*3+1] = v.y; P[i*3+2] = v.z; }
+  g.setAttribute('position', new THREE.BufferAttribute(P, 3));
+  if (src.attributes.normal) {
+    const nrm = src.attributes.normal, N3 = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { v.fromBufferAttribute(nrm, i).applyMatrix3(nm).normalize(); N3[i*3] = v.x; N3[i*3+1] = v.y; N3[i*3+2] = v.z; }
+    g.setAttribute('normal', new THREE.BufferAttribute(N3, 3));
+  }
+  if (src.attributes.uv) {
+    const uv = src.attributes.uv, U2 = new Float32Array(n * 2);
+    for (let i = 0; i < n; i++) { w2.fromBufferAttribute(uv, i); U2[i*2] = w2.x; U2[i*2+1] = w2.y; }
+    g.setAttribute('uv', new THREE.BufferAttribute(U2, 2));
+  }
+  if (src.index) g.setIndex(new THREE.BufferAttribute(src.index.array.slice(), 1));
+  return g;
+}
 
 async function init() {
   const buf = await fetchWithProgress(MODEL_URL);
   lsEl.textContent = '色を並べています';
-  const gltf = await new Promise((ok, ng) => new GLTFLoader().parse(buf, '', ok, ng));
+  await MeshoptDecoder.ready;
+  const gltf = await new Promise((ok, ng) => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parse(buf, '', ok, ng));
   barEl.style.width = '88%';
   const nodes = [];
   gltf.scene.traverse(o => { if (o.isMesh) nodes.push(o); });
-  // 帯の魚(色順)
-  const band = [], extras = {};
+  gltf.scene.updateMatrixWorld(true);
+  // 帯の魚(色順)。_hi は Dive で近くに来た魚だけに使う元の細かい形
+  const band = [], extras = {}, hiOf = {};
   for (const mesh of nodes) {
     const ud = mesh.userData && Object.keys(mesh.userData).length ? mesh.userData : (mesh.parent && mesh.parent.userData) || {};
+    mesh.geometry = bakeGeometry(mesh);
     const role = ud.role || 'band';
-    if (role === 'band') band.push({ mesh, ud }); else extras[mesh.name || ud.name] = { mesh, ud, role };
+    if (role === 'band') band.push({ mesh, ud });
+    else if (role === 'hi') hiOf[ud.base] = mesh;
+    else extras[mesh.name || ud.name] = { mesh, ud, role };
   }
   band.sort((a, b) => a.ud.hp - b.ud.hp);
   const want = Q.has('n') ? Math.max(80, Math.min(2000, +Q.get('n'))) : 800;
@@ -352,7 +382,22 @@ async function init() {
     im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     im.frustumCulled = false;
     scene.add(im);
-    const sp = { mesh: im, iSwim, iHue, sw, count: g.count, len, plush: !!g.plush, name: g.mesh.name };
+    const lo = { mesh: im, iSwim, iHue, c: 0 };
+    // 近くに来た魚用(元の細かい形)。同じ見た目の設定を使う
+    let hi = null;
+    const hm = hiOf[g.mesh.name];
+    if (hm && !g.plush) {
+      const cap = Math.min(g.count, 48);
+      const hg = hm.geometry;
+      const hs = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4); hs.setUsage(THREE.DynamicDrawUsage);
+      const hh_ = new THREE.InstancedBufferAttribute(new Float32Array(cap), 1); hh_.setUsage(THREE.DynamicDrawUsage);
+      hg.setAttribute('iSwim', hs); hg.setAttribute('iHue', hh_);
+      const him = new THREE.InstancedMesh(hg, mat, cap);
+      him.instanceMatrix.setUsage(THREE.DynamicDrawUsage); him.frustumCulled = false; him.count = 0;
+      scene.add(him);
+      hi = { mesh: him, iSwim: hs, iHue: hh_, c: 0, cap };
+    }
+    const sp = { mesh: im, iSwim, iHue, lo, hi, sw, count: g.count, len, plush: !!g.plush, name: g.mesh.name };
     species.push(sp);
     // 見た目の長さ: 実物の大きさの差を少しだけ残す(マグロもネオンテトラも同じ川で泳げるように)
     const baseL = g.plush ? 0.62 : Math.min(0.62, Math.max(0.27, 0.41 * Math.pow(len / 0.2, 0.24)));
@@ -608,12 +653,14 @@ function updateCamera(time, dt) {
   camPos.lerp(base, k); camLook.lerp(look, k);
   camera.position.copy(camPos); camera.lookAt(camLook);
   scene.fog.density = 0.035 + 0.03 * w;
+  UDIVE.value = w;
 }
 function smooth01(x) { x = Math.min(Math.max(x, 0), 1); return x * x * (3 - 2 * x); }
 
 // ---------- 1コマ ----------
 const vp = new THREE.Matrix4(), camR = new THREE.Vector3(), camUp = new THREE.Vector3(), camF = new THREE.Vector3();
 const mtx = new THREE.Matrix4();
+const HI_MAX = 260, HI_D2 = 5.5 * 5.5;   // カメラから5.5以内の魚(最大260匹)は細かい形で描く
 let last = 0, fpsAcc = 0, fpsN = 0, fpsCheckT = 0, wall0 = performance.now();
 const SUB = Math.max(1, Math.min(60, +(Q.get('sub') || 1)));   // テスト用: 1コマに何回ぶん進めるか
 function frame(now) {
@@ -670,6 +717,8 @@ function step(dt) {
   const decay = Math.exp(-dt * (ptrOn ? 0.5 : 0.85));
   const flowSp = riverLen / PERIOD * Math.abs(flowDir);
 
+  let hiUsed = 0;
+  for (const sp of species) { sp.lo.c = 0; if (sp.hi) sp.hi.c = 0; }
   for (let i = 0; i < N; i++) {
     const i3 = i * 3;
     const u = slotTarget(slotOf[i], simT, _tg);
@@ -767,17 +816,27 @@ function step(dt) {
     // 行列(模型は +X が頭、+Y が背中)
     const s = scaleOf[i];
     const zx = ny * rz - nz * ry, zy = nz * rx - nx * rz, zz = nx * ry - ny * rx;
-    const sp_ = species[spOf[i]], k = instOf[i];
-    const me = sp_.mesh.instanceMatrix.array, o16 = k * 16;
+    const sp_ = species[spOf[i]];
+    let T = sp_.lo;
+    if (sp_.hi && hiUsed < HI_MAX && sp_.hi.c < sp_.hi.cap) {
+      const ex = P[i3] - camera.position.x, ey = P[i3+1] - camera.position.y, ez = P[i3+2] - camera.position.z;
+      if (ex*ex + ey*ey + ez*ez < HI_D2) { T = sp_.hi; hiUsed++; }
+    }
+    const k = T.c++;
+    const me = T.mesh.instanceMatrix.array, o16 = k * 16;
     me[o16] = nx * s; me[o16+1] = ny * s; me[o16+2] = nz * s; me[o16+3] = 0;
     me[o16+4] = rx * s; me[o16+5] = ry * s; me[o16+6] = rz * s; me[o16+7] = 0;
     me[o16+8] = zx * s; me[o16+9] = zy * s; me[o16+10] = zz * s; me[o16+11] = 0;
     me[o16+12] = P[i3]; me[o16+13] = P[i3+1]; me[o16+14] = P[i3+2]; me[o16+15] = 1;
-    const sa = sp_.iSwim.array, o4 = k * 4;
+    const sa = T.iSwim.array, o4 = k * 4;
     sa[o4] = cycOf[i]; sa[o4+1] = amp; sa[o4+2] = bendOf[i]; sa[o4+3] = glintOf[i];
-    sp_.iHue.array[k] = hueOf[i];
+    T.iHue.array[k] = hueOf[i];
   }
-  for (const sp of species) { sp.mesh.instanceMatrix.needsUpdate = true; sp.iSwim.needsUpdate = true; sp.iHue.needsUpdate = true; }
+  for (const sp of species) for (const T of [sp.lo, sp.hi]) {
+    if (!T) continue;
+    T.mesh.count = T.c;
+    T.mesh.instanceMatrix.needsUpdate = true; T.iSwim.needsUpdate = true; T.iHue.needsUpdate = true;
+  }
   if (predator && predator.active) {
     const p = predator, s = TUNA_L / p.len;
     const f = p.f; let up = new THREE.Vector3(0, 1, 0); up.addScaledVector(f, -f.dot(up)); if (up.lengthSq() < 1e-4) up.set(0, 0, 1); up.normalize();
