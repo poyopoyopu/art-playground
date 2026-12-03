@@ -5314,4 +5314,30 @@ var FishActor = class {
 function createFish(id, lengthCm) {
 	return new FishActor(id, lengthCm);
 }
-export { FISH, FishActor, MOTIONS, createFish, fishStats, loadFish };
+/**
+* 2026-12-04 ART PLAYGROUND で追加(キットの外から足した口。ほかは変えていない):
+* キットに無い種類(なちゃっと水族館の魚の glb など、同じ作り = _FIN/_PIV と swim の値が入った glb)を足す。loadFish より前に呼ぶ。
+* 遠い形(_lo)や頭の写真が無くても動く(口・えらは開かない)。sp は泳ぎ方の値で、省いた所はマダイの値を使う
+*/
+function addFishSpecies(id, file, sp = {}) {
+	const base = speciesById("madai");
+	const s = {
+		...base,
+		...sp,
+		id,
+		name: sp.name ?? id,
+		en: sp.en ?? id,
+		lengthCm: sp.lengthCm ?? base.lengthCm
+	};
+	if (!speciesById(id)) RESERVE_SPECIES.push(s);
+	FILES[id] = file;
+	if (!FISH.find((f) => f.id === id)) FISH.push({
+		id,
+		file,
+		ja: s.name,
+		en: s.en,
+		lengthCm: s.lengthCm,
+		typicalCm: (s.lengthCm[0] + s.lengthCm[1]) / 2
+	});
+}
+export { FISH, FishActor, MOTIONS, addFishSpecies, createFish, fishStats, loadFish };

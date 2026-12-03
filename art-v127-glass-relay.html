@@ -132,7 +132,7 @@
 <script type="module">
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { loadFish, createFish } from './assets/fish-kit/fish-kit.js';
+import { loadFish, createFish, addFishSpecies } from './assets/fish-kit/fish-kit.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -2631,12 +2631,23 @@ async function bench(n){ // n コマ描いて、遅いほうから4割の所の�
   for(let i=0;i<n;i++){render(vtime(),1/60);await nextFrame();const t=performance.now();ts.push(t-t0);t0=t;}
   ts.sort((a,b)=>a-b);return ts[Math.floor(ts.length*0.6)];
 }
-// ---- 水の中の魚(おっちゃん「ちょっとだけ魚追加すれば？」→「追随しなくていい、ランダムで」): 魚の3Dキット(assets/fish-kit, CC0)のアジ2・マダイ・イサキ。
+// ---- 水の中の魚(おっちゃん「ちょっとだけ魚追加すれば？」→「追随しなくていい、ランダムで」): 魚の3Dキット(assets/fish-kit, CC0)で泳がせる。
 //      エリア「水の中」のときだけ。それぞれ水の中の決まった場所を勝手に泳ぎ(カメラにはついてこない)、カメラが通りすぎて遠くなったら、前方のどこかへランダムに出直す
-const FISH_SET=[['aji',70],['aji',60],['madai',95],['isaki',80]];
+//      2026/12/04 おっちゃん「ドミノの水エリアの魚を観賞魚に変えて欲しいな」: アジ・マダイ・イサキ → 琉金・オランダシシガシラ・朱文金・エンゼルフィッシュ・ディスカス(青)・ネオンテトラ。
+//      観賞魚はなちゃっと水族館の glb(CC0、キットと同じ作り)を assets/fish-kit/fish/ に入れ、キットに足した addFishSpecies で登録する。泳ぎ方の値は観賞魚らしく、ゆっくり・ひれ大きめ
+const AQUA={
+  ryukin:     {name:'琉金',lengthCm:[10,20],bodyHeight:.5,cruise:.22,burst:1.2,glide:.35,finFlutter:.02,finFlag:.07,finMove:1},
+  oranda:     {name:'オランダシシガシラ',lengthCm:[10,20],bodyHeight:.45,cruise:.22,burst:1.2,glide:.35,finFlutter:.02,finFlag:.07,finMove:1},
+  shubunkin:  {name:'朱文金',lengthCm:[10,20],bodyHeight:.3,cruise:.3,burst:1.6,glide:.35,finFlutter:.018,finFlag:.06,finMove:1},
+  angelfish:  {name:'エンゼルフィッシュ',lengthCm:[10,15],bodyHeight:.7,cruise:.18,burst:1,glide:.6,finFlutter:.015,finFlag:.05,finMove:1},
+  discus_blue:{name:'ディスカス(ブルーダイヤモンド)',lengthCm:[12,20],bodyHeight:.8,cruise:.18,burst:1,glide:.55,finFlutter:.012,finFlag:.04,finMove:1},
+  neontetra:  {name:'ネオンテトラ',lengthCm:[3,4],bodyHeight:.25,cruise:.35,burst:1.8,glide:.3,finFlutter:.01,finFlag:.035,finMove:1}
+};
+for(const id in AQUA)addFishSpecies(id,id,AQUA[id]);
+const FISH_SET=[['ryukin',65],['oranda',60],['shubunkin',70],['angelfish',65],['discus_blue',70],['neontetra',50]];
 let fishG=null,fishVt=0;const fishes=[],_fF=new V3();
 async function initFish(){
-  try{await loadFish('./assets/fish-kit/fish/',['aji','madai','isaki']);}catch(e){return;}
+  try{await loadFish('./assets/fish-kit/fish/',Object.keys(AQUA));}catch(e){return;}
   const G=new THREE.Group();
   for(const [id,cm] of FISH_SET){const a=createFish(id,cm*(0.9+Math.random()*0.2));a.setDetail('low');a.setMotion('swim');G.add(a.object);
     fishes.push({a,p:new V3(),yaw:0,pit:0,turn:0,sp:0.5,ph:Math.random()*6.283,init:false});}
@@ -2647,7 +2658,7 @@ function spawnFish(f,first){   // カメラの前方のどこかに、ランダ�
   camera.getWorldDirection(_fF);_fF.y=0;if(_fF.lengthSq()<1e-6)_fF.set(0,0,-1);_fF.normalize();
   const d=first?3+Math.random()*8:7+Math.random()*7, sd=(Math.random()-0.5)*d*0.9;
   f.p.set(camera.position.x+_fF.x*d-_fF.z*sd,1.3+Math.random()*1.8,camera.position.z+_fF.z*d+_fF.x*sd);
-  f.yaw=Math.random()*6.283;f.pit=0;f.turn=(Math.random()-0.5)*0.3;f.sp=0.35+Math.random()*0.5;f.init=true;
+  f.yaw=Math.random()*6.283;f.pit=0;f.turn=(Math.random()-0.5)*0.3;f.sp=0.22+Math.random()*0.3;f.init=true;   // 観賞魚なのでゆっくり(前は0.35〜0.85)
 }
 function updateFish(dt0,vt){
   if(!fishG)return;
