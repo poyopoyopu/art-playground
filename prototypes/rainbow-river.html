@@ -190,7 +190,7 @@ let N = 0;                      // 魚の数
 const species = [];             // {mesh, sw, count, used, len, hueFrac, role}
 let P, V, F, U, OFF;            // 位置・速度・向き・背中・指でずらした量 (Float32Array, 3*N)
 let slotOf, fishAt, keyOf, spOf, instOf, scaleOf, cycOf, freqOf, bendOf, prevU, hueOf, glintOf;
-let lenOf, SEP, cellIdx, cellOf;   // 見た目の長さ・ぶつからないための押し合い・近所を探す格子
+let lenOf, HX, HY, HZ, SEP, cellIdx, cellOf;   // 見た目の長さ・ぶつからないための押し合い・近所を探す格子
 let NS = 0;                     // 帯の上の席の数(=N)
 let slotU, slotR, slotTh, slotW;// 席の位置(帯に沿う位置, 断面の半径, 角度, 回る速さ)
 let predator = null;            // クロマグロ
@@ -364,7 +364,7 @@ async function init() {
   P = new Float32Array(N*3); V = new Float32Array(N*3); F = new Float32Array(N*3); U = new Float32Array(N*3); OFF = new Float32Array(N*3);
   slotOf = new Int32Array(N); fishAt = new Int32Array(N); keyOf = new Float32Array(N); spOf = new Uint16Array(N); instOf = new Uint16Array(N);
   scaleOf = new Float32Array(N); cycOf = new Float32Array(N); freqOf = new Float32Array(N); bendOf = new Float32Array(N); prevU = new Float32Array(N);
-  hueOf = new Float32Array(N); glintOf = new Float32Array(N); lenOf = new Float32Array(N); SEP = new Float32Array(N*3); cellIdx = new Int32Array(N); cellOf = new Int32Array(N);
+  hueOf = new Float32Array(N); glintOf = new Float32Array(N); lenOf = new Float32Array(N); HX = new Float32Array(N); HY = new Float32Array(N); HZ = new Float32Array(N); SEP = new Float32Array(N*3); cellIdx = new Int32Array(N); cellOf = new Int32Array(N);
   let fi = 0;
   const bandTotal = groups.filter(g => !g.plush).reduce((s, g) => s + g.count, 0);
   groups.forEach((g, si) => {
@@ -406,6 +406,10 @@ async function init() {
       spOf[fi] = si; instOf[fi] = k;
       scaleOf[fi] = baseL * rand(0.86, 1.14) / len;
       lenOf[fi] = scaleOf[fi] * len;
+      // 体の大きさ(縦・横・厚みの半分)。ひれ先が少し触れるのは許す
+      HX[fi] = (bb.max.x - bb.min.x) * 0.5 * scaleOf[fi] * 0.9;
+      HY[fi] = (bb.max.y - bb.min.y) * 0.5 * scaleOf[fi] * 0.88;
+      HZ[fi] = Math.max((bb.max.z - bb.min.z) * 0.5 * scaleOf[fi], 0.02);
       // 色の順番の鍵: 種の順位に少し幅を持たせ、となりの種と少し混ざる
       keyOf[fi] = g.rank + rand(-0.15, 1.15);
       hueOf[fi] = g.plush ? g.hueFrac * 0.83 : ((g.start + k + 0.5) / bandTotal) * 0.83;
@@ -660,10 +664,21 @@ function updateCamera(time, dt) {
 function smooth01(x) { x = Math.min(Math.max(x, 0), 1); return x * x * (3 - 2 * x); }
 
 // ---------- 魚どうしが体を突き抜けないように ----------
-// 近い魚だけを格子で探し、重なっていたら離す。魚は細長いので、前後方向は半分の距離として測る(横に並ぶのは近くてよい)
-const HS = 4096, CELL = 0.6;
+// 近い魚だけを格子で探し、重なっていたら離す。魚1匹を体の向きに沿った楕円体(長さ・背の高さ・厚み)とみなし、
+// 2匹の中心を結ぶ向きでの体の半径を足した距離より近ければ押し合う(2026/12/03 背の高い魚を細い魚が突き抜けていたので、長さだけで測るのをやめた)
+const HS = 4096, CELL = 0.7;
 const cellStart = new Int32Array(HS + 1), cellCnt = new Int32Array(HS);
 function cellHash(ix, iy, iz) { return ((ix * 73856093) ^ (iy * 19349663) ^ (iz * 83492791)) & (HS - 1); }
+function bodyR(i3, i, dx, dy, dz) {   // 単位ベクトル(dx,dy,dz)の向きでの体の半径
+  const fx = F[i3], fy = F[i3+1], fz = F[i3+2], ux = U[i3], uy = U[i3+1], uz = U[i3+2];
+  const zx = fy * uz - fz * uy, zy = fz * ux - fx * uz, zz = fx * uy - fy * ux;
+  const a = (dx*fx + dy*fy + dz*fz) / HX[i], b = (dx*ux + dy*uy + dz*uz) / HY[i], c = (dx*zx + dy*zy + dz*zz) / HZ[i];
+  return 1 / Math.sqrt(a*a + b*b + c*c + 1e-9);
+}
+// テスト用(?dbg=1): 体が深く重なっている組の数
+if (Q.has('dbg')) window.__rrOverlap = () => { let n = 0, m = 0; for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) {
+  const ex = P[i*3]-P[j*3], ey = P[i*3+1]-P[j*3+1], ez = P[i*3+2]-P[j*3+2]; const d = Math.hypot(ex, ey, ez); if (d > 1.4 || d < 1e-6) continue;
+  const need = bodyR(i*3, i, ex/d, ey/d, ez/d) + bodyR(j*3, j, ex/d, ey/d, ez/d); if (d < need * 0.7) n++; else if (d < need) m++; } return [n, m, N]; };
 function separate() {
   SEP.fill(0); cellCnt.fill(0);
   for (let i = 0; i < N; i++) {
@@ -675,7 +690,7 @@ function separate() {
   for (let i = 0; i < N; i++) { const h = cellOf[i]; cellIdx[cellStart[h] + cellCnt[h]++] = i; }
   for (let i = 0; i < N; i++) {
     const i3 = i * 3, x = P[i3], y = P[i3+1], z = P[i3+2];
-    const fx = F[i3], fy = F[i3+1], fz = F[i3+2];
+    const ri = Math.max(HX[i], HY[i]);
     const cx = Math.floor(x / CELL), cy = Math.floor(y / CELL), cz = Math.floor(z / CELL);
     for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
       const h = cellHash(cx + dx, cy + dy, cz + dz);
@@ -684,15 +699,14 @@ function separate() {
         const j3 = j * 3;
         const ex = x - P[j3], ey = y - P[j3+1], ez = z - P[j3+2];
         const d2 = ex*ex + ey*ey + ez*ez;
-        const thr = 0.29 * (lenOf[i] + lenOf[j]);
-        if (d2 > thr * thr * 4 || d2 < 1e-10) continue;
-        const along = ex*fx + ey*fy + ez*fz;
-        const deff2 = d2 - 0.75 * along * along;     // 前後方向は半分の距離に数える
-        if (deff2 >= thr * thr) continue;
-        const d = Math.sqrt(d2), deff = Math.sqrt(Math.max(deff2, 1e-8));
-        const k = Math.min((thr - deff) / thr, 0.6) * thr * 0.5 / d;
-        SEP[i3] += ex * k; SEP[i3+1] += ey * k; SEP[i3+2] += ez * k;
-        SEP[j3] -= ex * k; SEP[j3+1] -= ey * k; SEP[j3+2] -= ez * k;
+        const rmax = ri + Math.max(HX[j], HY[j]);
+        if (d2 > rmax * rmax || d2 < 1e-10) continue;
+        const d = Math.sqrt(d2), nx = ex / d, ny = ey / d, nz = ez / d;
+        const need = bodyR(i3, i, nx, ny, nz) + bodyR(j3, j, nx, ny, nz);
+        if (d >= need) continue;
+        const push = Math.min(need - d, need * 0.6) * 0.5;
+        SEP[i3] += nx * push; SEP[i3+1] += ny * push; SEP[i3+2] += nz * push;
+        SEP[j3] -= nx * push; SEP[j3+1] -= ny * push; SEP[j3+2] -= nz * push;
       }
     }
   }
@@ -801,8 +815,10 @@ function step(dt) {
     OFF[i3] *= decay; OFF[i3+1] *= decay; OFF[i3+2] *= decay;
     const gx = _tg[0] + OFF[i3], gy = _tg[1] + OFF[i3+1], gz = _tg[2] + OFF[i3+2];
     // ばねで席へ(流れの速さは目標の動きに入っている)。重なっている魚どうしは押し合う
-    let vx = V[i3] + SEP[i3] * 9 * dt, vy = V[i3+1] + SEP[i3+1] * 9 * dt, vz = V[i3+2] + SEP[i3+2] * 9 * dt;
-    P[i3] += SEP[i3] * 0.22; P[i3+1] += SEP[i3+1] * 0.22; P[i3+2] += SEP[i3+2] * 0.22;
+    // 押し合った分は席の目標もずらす(ばねと押し合いが引っぱり合わないように)
+    OFF[i3] += SEP[i3] * 0.35; OFF[i3+1] += SEP[i3+1] * 0.35; OFF[i3+2] += SEP[i3+2] * 0.35;
+    let vx = V[i3] + SEP[i3] * 10 * dt, vy = V[i3+1] + SEP[i3+1] * 10 * dt, vz = V[i3+2] + SEP[i3+2] * 10 * dt;
+    P[i3] += SEP[i3] * 0.45; P[i3+1] += SEP[i3+1] * 0.45; P[i3+2] += SEP[i3+2] * 0.45;
     vx += (K * (gx - P[i3]) - C * (vx - tx * flowSp)) * dt;
     vy += (K * (gy - P[i3+1]) - C * (vy - ty * flowSp)) * dt;
     vz += (K * (gz - P[i3+2]) - C * (vz - tz * flowSp)) * dt;
