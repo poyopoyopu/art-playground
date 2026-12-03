@@ -1,0 +1,93 @@
+# RAINBOW RIVER の魚データ
+
+`fish.glb` は、なちゃっと水族館の魚3Dモデル(CC0 1.0)から、RAINBOW RIVER(prototypes/rainbow-river.html)で使う分だけを軽くしてまとめたもの。
+
+- 出典: https://cda-social.github.io/aquarium/models-gallery.html
+- ライセンス: CC0 1.0(改変・再配布・商用利用可)
+- 加工: 1種あたり約1400面に間引き(クロマグロ約3200面、ぬいぐるみ約1800面)、テクスチャを横256px(クロマグロ512px)のWebPに縮小、独自の属性(_FIN/_PIV)を外した。各ノードの extras に元の泳ぎの値(swim)、役割(role: band/predator/plush)、色相(hue、度)、帯での並び用の色相(hp)、匹数の目安(count)を入れた
+- 色相: テクスチャの彩度×明るさが上位25%の画素の色相の平均(円の平均)。ネオンテトラ・カージナルテトラ・ニシキテグリ・ぬいぐるみのテトラは、赤と青の2色なので手で紫の側に置いた
+
+## 入っている魚(色順、匹数の目安)
+
+- nishikigoi — 色相360° / 4匹
+- koi_kohaku — 色相1° / 5匹
+- koi_showa — 色相2° / 4匹
+- kinmedai — 色相3° / 6匹
+- cherrybarb — 色相5° / 6匹
+- amadai — 色相6° / 4匹
+- swordtail — 色相6° / 6匹
+- discus_red — 色相9° / 6匹
+- discus_turq — 色相9° / 4匹
+- itoyori — 色相9° / 4匹
+- nodoguro — 色相10° / 4匹
+- piranha — 色相10° / 4匹
+- houbou — 色相11° / 4匹
+- guppy — 色相12° / 4匹
+- platy — 色相12° / 4匹
+- hatatate — 色相12° / 4匹
+- asianarowana — 色相12° / 4匹
+- comet — 色相13° / 4匹
+- azumanishiki — 色相13° / 7匹
+- ryukin — 色相16° / 7匹
+- oranda — 色相16° / 4匹
+- ranchu — 色相17° / 4匹
+- shubunkin — 色相17° / 4匹
+- wakin — 色相17° / 4匹
+- akahata — 色相18° / 4匹
+- minokasago — 色相18° / 4匹
+- youkihi — 色相19° / 4匹
+- kakurekumanomi — 色相20° / 4匹
+- oscar — 色相20° / 4匹
+- pearlgourami — 色相21° / 4匹
+- ugui — 色相21° / 4匹
+- budai — 色相22° / 4匹
+- dwarfgourami — 色相22° / 4匹
+- kijihata — 色相24° / 6匹
+- espei — 色相25° / 14匹
+- akanehanagoi — 色相30° / 15匹
+- germanram — 色相32° / 10匹
+- medaka — 色相35° / 6匹
+- sumatra — 色相35° / 4匹
+- clownloach — 色相37° / 6匹
+- dojou — 色相38° / 4匹
+- magoi — 色相38° / 6匹
+- oyanirami — 色相41° / 8匹
+- koi_ogon — 色相42° / 4匹
+- royalgramma — 色相43° / 6匹
+- electricyellow — 色相45° / 7匹
+- togecho — 色相46° / 4匹
+- somewake — 色相47° / 5匹
+- kagokakidai — 色相48° / 9匹
+- fueyakko — 色相51° / 7匹
+- kiirohagi — 色相52° / 4匹
+- abeny — 色相53° / 7匹
+- shiira — 色相55° / 19匹
+- kyusen — 色相62° / 32匹
+- shimaaji — 色相70° / 24匹
+- tatejima — 色相73° / 8匹
+- kihada — 色相74° / 6匹
+- hiramasa — 色相76° / 32匹
+- buri — 色相103° / 34匹
+- debasuzume — 色相164° / 32匹
+- napoleon — 色相175° / 32匹
+- discus_blue — 色相190° / 32匹
+- maiwashi — 色相191° / 6匹
+- saba — 色相193° / 7匹
+- kibinago — 色相195° / 7匹
+- urumeiwashi — 色相197° / 17匹
+- nishin — 色相203° / 14匹
+- katakuchi — 色相203° / 10匹
+- neonrainbow — 色相208° / 15匹
+- sawara — 色相210° / 7匹
+- miyuki — 色相211° / 4匹
+- honsomewake — 色相212° / 14匹
+- managatsuo — 色相218° / 18匹
+- katsuo — 色相220° / 13匹
+- nanyouhagi — 色相224° / 12匹
+- zebradanio — 色相226° / 9匹
+- rurisuzume — 色相228° / 32匹
+- mandarin — 色相248° / 32匹
+- cardinal — 色相272° / 32匹
+- neontetra — 色相282° / 21匹
+
+ほか: kuromaguro(捕食者)、plush_tetra・plush_blue(隠しキャラ、各1匹)

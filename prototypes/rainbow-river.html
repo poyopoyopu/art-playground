@@ -1,0 +1,812 @@
+<!doctype html>
+<!-- RAINBOW RIVER(虹の大河)— クロちゃん(Claude/Opus)作。2026/12/03 おっちゃん依頼。
+     素材: なちゃっと水族館の魚3Dモデル(CC0、https://cda-social.github.io/aquarium/models-gallery.html)。
+       全177種のテクスチャから「彩度の高い色」を平均して色相を出し、鮮やかな種を中心に80種を選んだ(色の少ない青・緑・紫の側は、くすんだ種も入れて虹を埋める)。
+       細長い魚(サヨリ・サンマ・タチウオ・ウナギ・アナゴ類・ウツボ・イカナゴ)とタツノオトシゴは線や縦に見えるので外した。
+       1種1400面・テクスチャ横256pxに軽くして、80種+クロマグロ(捕食者)+ぬいぐるみ2つ(隠しキャラ)を1つのファイル assets/rainbow-river/fish.glb(約3.7MB)にまとめた。
+     世界の法則は1つ: 「色が近い魚が隣を泳ぐ」。800匹がそれだけで色順に並び、画面いっぱいのS字の虹の帯になって流れる(1分で帯がひと流れ)。
+       体のくねりは、各モデルに入っていた泳ぎの値(波長・振れ幅・包絡)をそのまま使ってシェーダーで付ける。
+     触る: なぞると、指の所で帯が割れる(魚がよける)。離すと数秒でまた虹に戻る。
+     5分でひと巡りの見どころ(壁の時計の分で決まる。毎分0秒には帯を光の波が走る):
+       分%5=0 静かな虹(正時だけは「ほどける」) / 1 クロマグロが帯を突っ切る / 2 ほどける → 隣どうしが色を比べて入れ替わり、虹が組み上がる /
+       3 カメラが川に潜って群れと並んで泳ぐ / 4 逆流(群れが一斉に折り返し、虹が逆に流れる)
+     ボタン: ✦ 川筋を変える / ▶ 次の見どころを今見る / ↻ 元の川に戻す。
+     テスト用: ?ev=1〜4(読み込み後すぐにその見どころ)、?fast=1(見どころの間隔を20秒に)、?n=匹数、?dpr=。 -->
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>RAINBOW RIVER — 色の近い魚が隣を泳ぎ、虹の大河になる</title>
+<script src="../ap-kit.js"></script>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body, canvas { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
+  html, body { position:fixed; inset:0; width:100%; height:100%; margin:0; overflow:hidden; background:#000; }
+  #c { position:absolute; inset:0; width:100%; height:100%; display:block; touch-action:none; }
+  #load { position:fixed; inset:0; z-index:20; background:#000; display:flex; flex-direction:column; align-items:center; justify-content:center;
+    color:#e8eef2; font-family:"Hiragino Mincho ProN","Yu Mincho",Georgia,serif; transition:opacity 1.4s ease; }
+  #load.gone { opacity:0; pointer-events:none; }
+  #load .t { font:300 13px/1 Arial,sans-serif; letter-spacing:.5em; padding-left:.5em; color:rgba(232,238,242,.78); }
+  #load .j { margin-top:14px; font-size:22px; letter-spacing:.4em; padding-left:.4em; color:rgba(232,238,242,.92); }
+  #load .bar { margin-top:34px; width:min(64vw,300px); height:2px; background:rgba(255,255,255,.08); overflow:hidden; border-radius:2px; }
+  #load .bar i { display:block; height:100%; width:0%; transition:width .25s linear;
+    background:linear-gradient(90deg,#ff3b3b,#ff9a2e,#ffe23a,#5be35b,#2fd4e0,#3b6cff,#9b4dff); }
+  #load .s { margin-top:14px; font:11px/1.4 Arial,sans-serif; letter-spacing:.18em; color:rgba(232,238,242,.45); min-height:1.4em; }
+  #hint { position:fixed; z-index:8; left:0; right:0; bottom:calc(92px + env(safe-area-inset-bottom)); text-align:center; pointer-events:none;
+    color:rgba(236,242,246,0); font:12px/1.8 "Hiragino Sans",Arial,sans-serif; letter-spacing:.14em; transition:color 1.2s; text-shadow:0 1px 10px #000; }
+  #hint.show { color:rgba(236,242,246,.78); }
+  #note { position:fixed; z-index:8; left:0; right:0; top:calc(18px + env(safe-area-inset-top)); text-align:center; pointer-events:none;
+    color:rgba(236,242,246,0); font:300 11px/1 Arial,sans-serif; letter-spacing:.42em; padding-left:.42em; transition:color 1s; text-shadow:0 1px 8px #000; }
+  #note.show { color:rgba(236,242,246,.62); }
+</style>
+<script type="importmap">
+  { "imports": {
+    "three": "../assets/vendor/three/three.module.js",
+    "three/addons/": "../assets/vendor/three/examples/jsm/"
+  } }
+</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="load"><div class="t">RAINBOW RIVER</div><div class="j">虹の大河</div><div class="bar"><i id="bar"></i></div><div class="s" id="ls">魚を集めています</div></div>
+<div id="hint"></div>
+<div id="note"></div>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const Q = new URLSearchParams(location.search);
+const FAST = Q.get('fast') === '1';
+const FORCE_EV = Q.has('ev') ? +Q.get('ev') : -1;
+const MODEL_URL = '../assets/rainbow-river/fish.glb';
+
+// ---------- 画面 ----------
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: true });
+let DPR_MAX = Q.has('dpr') ? +Q.get('dpr') : Math.min(window.devicePixelRatio || 1, 2);
+let dpr = DPR_MAX;
+renderer.setPixelRatio(dpr);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.NeutralToneMapping;
+renderer.toneMappingExposure = 1.25;
+
+const scene = new THREE.Scene();
+const FOG = new THREE.Color(0x010305);
+scene.background = FOG.clone();
+scene.fog = new THREE.FogExp2(FOG, 0.035);
+const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 120);
+const CAM_D = 14.5;
+camera.position.set(0, 0, CAM_D);
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.55;
+const sun = new THREE.DirectionalLight(0xfff4e6, 2.4); sun.position.set(0.35, 1, 0.75); scene.add(sun);
+const fill = new THREE.DirectionalLight(0x9fc4ff, 0.55); fill.position.set(-0.6, -0.4, 0.5); scene.add(fill);
+scene.add(new THREE.HemisphereLight(0x8fb4c8, 0x080a0c, 0.5));
+
+// 背景: ほぼ黒の深い水。上からかすかな光の筋(斜めの帯。丸い光は入れない)
+const bgMat = new THREE.ShaderMaterial({
+  depthWrite: false, fog: false,
+  uniforms: { uT: { value: 0 } },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.9999, 1.0); }`,
+  fragmentShader: `varying vec2 vUv; uniform float uT;
+    float h(float n){ return fract(sin(n*91.7)*43758.5); }
+    void main(){
+      vec2 p = vUv;
+      vec3 col = mix(vec3(0.0,0.004,0.008), vec3(0.008,0.03,0.045), smoothstep(0.0, 1.0, p.y)*smoothstep(1.25,0.2,abs(p.x-0.5)*2.0));
+      float sh = 0.0;
+      for (int i = 0; i < 5; i++) {
+        float fi = float(i);
+        float x = p.x + (1.0-p.y)*0.32 + 0.05*sin(uT*0.05 + fi*2.1);
+        float c = fract(0.17 + fi*0.231 + uT*0.004*(fi+1.0));
+        float w = 0.025 + 0.03*h(fi);
+        sh += smoothstep(w, 0.0, abs(x - c*1.3)) * (0.5 + 0.5*sin(uT*0.11 + fi*1.7));
+      }
+      col += vec3(0.05,0.11,0.13) * sh * smoothstep(0.15, 1.0, p.y) * 0.22;
+      gl_FragColor = vec4(col, 1.0);
+    }`
+});
+const bgQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), bgMat);
+bgQuad.frustumCulled = false; bgQuad.renderOrder = -10;
+const bgScene = new THREE.Scene(); bgScene.add(bgQuad);
+const bgCam = new THREE.Camera();
+
+// ---------- 魚の形とくねり(シェーダー) ----------
+// 各モデルの泳ぎの値(snout=口先のx, length, lambda=体の波長, amp, env=包絡 c0+c1 s+c2 s^2)で、頭から尾へ伝わる波を付ける
+const FISH_VERT_HEAD = `
+uniform float uSnout, uLen, uLam, uAmp, uRimSat;
+uniform vec3 uEnv;
+attribute vec4 iSwim;   // x=泳ぎの周期の位相, y=振れ幅の倍率, z=曲がり(旋回), w=光の波
+attribute float iHue;   // 虹の帯での色(0..1)
+varying vec3 vRim;
+varying float vGlint;
+float rrH(float x){
+  float s = clamp((uSnout - x) / uLen, 0.0, 1.0);
+  float A = uEnv.x + uEnv.y*s + uEnv.z*s*s;
+  return uLen * uAmp * iSwim.y * A * sin(6.2831853*(s/uLam - iSwim.x)) + iSwim.z * uLen * s * s;
+}
+vec3 rrHsv(float h, float s, float v){ vec3 k = clamp(abs(mod(h*6.0+vec3(0.0,4.0,2.0),6.0)-3.0)-1.0, 0.0, 1.0); return v*mix(vec3(1.0), k, s); }
+`;
+function makeFishMaterial(srcMat, sw, isPlush) {
+  const m = new THREE.MeshStandardMaterial({
+    map: srcMat.map || null, color: 0xffffff, roughness: isPlush ? 0.9 : 0.42, metalness: isPlush ? 0.0 : 0.12,
+    side: THREE.DoubleSide, alphaTest: 0.5, transparent: false, envMapIntensity: 0.7
+  });
+  if (m.map) { m.map.colorSpace = THREE.SRGBColorSpace; m.map.anisotropy = 4; }
+  const env = sw.env || [0.02, -0.08, 0.16];
+  m.userData.u = {
+    uSnout: { value: sw.snout ?? 0.1 }, uLen: { value: sw.length ?? 0.2 }, uLam: { value: sw.lambda ?? 0.95 },
+    uAmp: { value: (sw.amp ?? 0.7) * (isPlush ? 0.5 : 1) }, uEnv: { value: new THREE.Vector3(env[0], env[1], env[2]) },
+    uSat: { value: isPlush ? 1.0 : 1.3 }, uRimK: { value: 1.0 }, uRimSat: { value: 0.82 }, uTint: { value: isPlush ? 0.0 : 0.5 }
+  };
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, m.userData.u);
+    sh.vertexShader = FISH_VERT_HEAD + sh.vertexShader
+      .replace('#include <beginnormal_vertex>', `
+        vec3 objectNormal = vec3(normal);
+        float rrE = 0.004 * uLen;
+        float rrD = (rrH(position.x + rrE) - rrH(position.x - rrE)) / (2.0*rrE);
+        objectNormal = normalize(vec3(objectNormal.x - rrD*objectNormal.z, objectNormal.y, objectNormal.z));
+        #ifdef USE_TANGENT
+          vec3 objectTangent = vec3(tangent.xyz);
+        #endif
+        vRim = rrHsv(iHue, uRimSat, 1.0);
+        vGlint = iSwim.w;`)
+      .replace('#include <begin_vertex>', `vec3 transformed = vec3(position); transformed.z += rrH(position.x);`);
+    sh.fragmentShader = `uniform float uSat, uRimK, uTint;\nvarying vec3 vRim;\nvarying float vGlint;\n` + sh.fragmentShader
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        {
+          // 銀色(彩度の低い)うろこほど、川の虹の色を映す
+          float lum = dot(diffuseColor.rgb, vec3(0.299,0.587,0.114));
+          float mx = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), mn = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
+          float sat = (mx - mn) / max(mx, 1e-3);
+          diffuseColor.rgb = max(mix(vec3(lum), diffuseColor.rgb, uSat), 0.0);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vRim * (lum * 1.35 + 0.04), uTint * smoothstep(0.55, 0.05, sat));
+        }`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        {
+          float rimF = 1.0 - abs(dot(normalize(normal), normalize(vViewPosition)));
+          rimF = rimF*rimF*rimF;
+          totalEmissiveRadiance += vRim * (0.05 + 0.85*rimF) * uRimK + vRim * vGlint * (0.25 + 0.9*rimF);
+        }`);
+  };
+  m.customProgramCacheKey = () => 'rr-fish-1';
+  return m;
+}
+
+// ---------- 状態 ----------
+let W = 1, H = 1, hh = 5, hw = 3;
+let N = 0;                      // 魚の数
+const species = [];             // {mesh, sw, count, used, len, hueFrac, role}
+let P, V, F, U, OFF;            // 位置・速度・向き・背中・指でずらした量 (Float32Array, 3*N)
+let slotOf, fishAt, keyOf, spOf, instOf, scaleOf, cycOf, freqOf, bendOf, prevU, hueOf, glintOf;
+let NS = 0;                     // 帯の上の席の数(=N)
+let slotU, slotR, slotTh, slotW;// 席の位置(帯に沿う位置, 断面の半径, 角度, 回る速さ)
+let predator = null;            // クロマグロ
+const TUNA_L = 3.4;             // クロマグロの見た目の長さ(群れの魚の約8倍)
+
+// ---------- 川筋(S字) ----------
+const M = 720;                  // 川筋を等間隔に取る点の数
+const CP = new Float32Array(M*3), CT = new Float32Array(M*3), CN = new Float32Array(M*3), CB = new Float32Array(M*3);
+const RAW = 900, rawP = new Float32Array(RAW*3), rawL = new Float32Array(RAW);
+const RIVER0 = { amp: 0.7, top: 0.72, depth: 0.16, wob: 0.035, width: 0.165, twist: 0.0, ph1: 0, ph2: 1.7 };
+let river = { ...RIVER0 };
+let riverTo = { ...RIVER0 };
+function rawPoint(t, time, out) {
+  const r = river;
+  let x, y, z;
+  if (W < H * 0.95) {
+    // 縦長: 横に3回わたるS字。口は右上(上から入る)、出口は左下(下へ抜ける)
+    const e = 0.3, c = 0.72, y0 = r.top;
+    const vy = 2 * y0 * (1 + c);
+    const tt = Math.min(Math.max(t, 0), 1);
+    const g = tt + c * Math.sin(6 * Math.PI * tt) / (6 * Math.PI);
+    x = r.amp * hw * Math.cos(3 * Math.PI * tt);
+    y = hh * (y0 - 2 * y0 * g);
+    if (t < 0) y = hh * y0 + (-t) * vy * hh;
+    if (t > 1) y = -hh * y0 - (t - 1) * vy * hh;
+    x += r.wob * hh * Math.sin(2 * Math.PI * 2.2 * tt - time * 0.35 + r.ph1);
+    y += r.wob * 0.6 * hh * Math.sin(2 * Math.PI * 1.6 * tt - time * 0.27 + r.ph2);
+    z = r.depth * hh * Math.cos(2 * Math.PI * (tt - 0.5)) + 0.05 * hh * Math.sin(4 * Math.PI * tt + time * 0.11);
+  } else {
+    // 横長: 横に寝たS字(∽)。左上から入り右下へ
+    const xs = -1.3 + 2.6 * t;
+    x = xs * hw;
+    y = -r.top * 0.92 * hh * Math.sin(Math.PI * xs / 1.0);
+    y += r.wob * hh * Math.sin(2 * Math.PI * 1.6 * t - time * 0.33 + r.ph1);
+    z = r.depth * hh * Math.cos(Math.PI * xs) + 0.05 * hh * Math.sin(3 * Math.PI * t + time * 0.12 + r.ph2);
+  }
+  out[0] = x; out[1] = y; out[2] = z;
+}
+const _tp = [0, 0, 0];
+function buildRiver(time) {
+  const portrait = W < H * 0.95;
+  const t0 = portrait ? -0.3 : 0, t1 = portrait ? 1.3 : 1;
+  let L = 0;
+  for (let i = 0; i < RAW; i++) {
+    rawPoint(t0 + (t1 - t0) * i / (RAW - 1), time, _tp);
+    rawP[i*3] = _tp[0]; rawP[i*3+1] = _tp[1]; rawP[i*3+2] = _tp[2];
+    if (i > 0) { const dx = _tp[0]-rawP[i*3-3], dy = _tp[1]-rawP[i*3-2], dz = _tp[2]-rawP[i*3-1]; L += Math.hypot(dx, dy, dz); }
+    rawL[i] = L;
+  }
+  let j = 0;
+  for (let k = 0; k < M; k++) {
+    const target = L * k / (M - 1);
+    while (j < RAW - 2 && rawL[j+1] < target) j++;
+    const f = (target - rawL[j]) / Math.max(rawL[j+1] - rawL[j], 1e-6);
+    for (let a = 0; a < 3; a++) CP[k*3+a] = rawP[j*3+a] + (rawP[j*3+3+a] - rawP[j*3+a]) * f;
+  }
+  for (let k = 0; k < M; k++) {
+    const a = Math.max(k - 2, 0), b = Math.min(k + 2, M - 1);
+    let tx = CP[b*3]-CP[a*3], ty = CP[b*3+1]-CP[a*3+1], tz = CP[b*3+2]-CP[a*3+2];
+    const tl = Math.hypot(tx, ty, tz) || 1; tx /= tl; ty /= tl; tz /= tl;
+    CT[k*3] = tx; CT[k*3+1] = ty; CT[k*3+2] = tz;
+    // 帯の幅の向き: 画面の面の中で流れに直角
+    let nx = -ty, ny = tx, nz = 0; const nl = Math.hypot(nx, ny) || 1; nx /= nl; ny /= nl;
+    CN[k*3] = nx; CN[k*3+1] = ny; CN[k*3+2] = nz;
+    // 奥行きの向き
+    CB[k*3] = ty*nz - tz*ny; CB[k*3+1] = tz*nx - tx*nz; CB[k*3+2] = tx*ny - ty*nx;
+  }
+  riverLen = L;
+}
+let riverLen = 20;
+function riverAt(u, o) {   // u: 0..1(帯の全長) → 位置・接線・幅の向き・奥行きの向き
+  const f = Math.min(Math.max(u, 0), 1) * (M - 1);
+  const i = Math.min(Math.floor(f), M - 2), t = f - i;
+  for (let a = 0; a < 3; a++) {
+    o.p[a] = CP[i*3+a] + (CP[i*3+3+a] - CP[i*3+a]) * t;
+    o.t[a] = CT[i*3+a] + (CT[i*3+3+a] - CT[i*3+a]) * t;
+    o.n[a] = CN[i*3+a] + (CN[i*3+3+a] - CN[i*3+a]) * t;
+    o.b[a] = CB[i*3+a] + (CB[i*3+3+a] - CB[i*3+a]) * t;
+  }
+}
+const RA = { p: [0,0,0], t: [0,0,0], n: [0,0,0], b: [0,0,0] };
+
+// ---------- 読み込み ----------
+const barEl = document.getElementById('bar'), lsEl = document.getElementById('ls');
+async function fetchWithProgress(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const total = +res.headers.get('content-length') || 3700000;
+  if (!res.body || !res.body.getReader) { const b = await res.arrayBuffer(); barEl.style.width = '80%'; return b; }
+  const reader = res.body.getReader(); const chunks = []; let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read(); if (done) break;
+    chunks.push(value); got += value.length;
+    barEl.style.width = Math.min(80, 80 * got / total).toFixed(1) + '%';
+  }
+  const buf = new Uint8Array(got); let o = 0; for (const c of chunks) { buf.set(c, o); o += c.length; }
+  return buf.buffer;
+}
+
+function rand(a, b) { return a + Math.random() * (b - a); }
+
+async function init() {
+  const buf = await fetchWithProgress(MODEL_URL);
+  lsEl.textContent = '色を並べています';
+  const gltf = await new Promise((ok, ng) => new GLTFLoader().parse(buf, '', ok, ng));
+  barEl.style.width = '88%';
+  const nodes = [];
+  gltf.scene.traverse(o => { if (o.isMesh) nodes.push(o); });
+  // 帯の魚(色順)
+  const band = [], extras = {};
+  for (const mesh of nodes) {
+    const ud = mesh.userData && Object.keys(mesh.userData).length ? mesh.userData : (mesh.parent && mesh.parent.userData) || {};
+    const role = ud.role || 'band';
+    if (role === 'band') band.push({ mesh, ud }); else extras[mesh.name || ud.name] = { mesh, ud, role };
+  }
+  band.sort((a, b) => a.ud.hp - b.ud.hp);
+  const want = Q.has('n') ? Math.max(80, Math.min(2000, +Q.get('n'))) : 800;
+  const sumCount = band.reduce((s, b) => s + (b.ud.count || 4), 0);
+  // 丸く見える魚(ディスカス・ナポレオン)は数を抑えて、となりの色の魚に回す(丸い玉に見えないように)
+  const CAP = { discus_blue: 0, discus_red: 0, discus_turq: 0, napoleon: 5, managatsuo: 5, togecho: 3, kiirohagi: 3, harisenbon: 2, ryukin: 4, oranda: 3, ranchu: 3 };
+  const cnt = band.map(b => b.ud.count || 4);
+  band.forEach((b, i) => {
+    const cap = CAP[b.mesh.name]; if (cap == null || cnt[i] <= cap) return;
+    let extra = cnt[i] - cap; cnt[i] = cap;
+    for (let d = 1; extra > 0 && d < 6; d++) for (const j of [i - d, i + d]) {
+      if (j < 0 || j >= band.length || CAP[band[j].mesh.name] != null || extra <= 0) continue;
+      const give = Math.ceil(extra / 2); cnt[j] += give; extra -= give;
+    }
+  });
+  let cum = 0;
+  const groups = band.map((b, i) => {
+    const c = cnt[i] > 0 ? Math.max(1, Math.round(cnt[i] * want / sumCount)) : 0;
+    const g = { ...b, count: c, rank: i, start: cum }; cum += c; return g;
+  }).filter(g => g.count > 0);
+  // ぬいぐるみ(隠しキャラ): 1匹ずつ、近い色の所にまぎれる
+  const plushHue = { plush_tetra: 286 + 20, plush_blue: 212 + 20 };
+  for (const name of Object.keys(plushHue)) {
+    const e = Object.values(extras).find(x => (x.mesh.name || '').startsWith(name));
+    if (!e) continue;
+    let r = groups.findIndex(g => g.ud.hp > plushHue[name]); if (r < 0) r = groups.length - 1;
+    groups.push({ ...e, count: 1, rank: groups[r].rank - 0.5, hueFrac: groups[r].start / Math.max(cum, 1), start: 0, plush: true });
+  }
+  N = groups.reduce((s, g) => s + g.count, 0);
+  NS = N;
+  P = new Float32Array(N*3); V = new Float32Array(N*3); F = new Float32Array(N*3); U = new Float32Array(N*3); OFF = new Float32Array(N*3);
+  slotOf = new Int32Array(N); fishAt = new Int32Array(N); keyOf = new Float32Array(N); spOf = new Uint16Array(N); instOf = new Uint16Array(N);
+  scaleOf = new Float32Array(N); cycOf = new Float32Array(N); freqOf = new Float32Array(N); bendOf = new Float32Array(N); prevU = new Float32Array(N);
+  hueOf = new Float32Array(N); glintOf = new Float32Array(N);
+  let fi = 0;
+  const bandTotal = groups.filter(g => !g.plush).reduce((s, g) => s + g.count, 0);
+  groups.forEach((g, si) => {
+    const sw = (g.ud.swim && Object.keys(g.ud.swim).length) ? g.ud.swim : {};
+    const geo = g.mesh.geometry;
+    geo.computeBoundingBox();
+    const bb = geo.boundingBox;
+    const len = sw.length || (bb.max.x - bb.min.x);
+    if (sw.snout == null) sw.snout = bb.max.x;
+    if (sw.length == null) sw.length = len;
+    const mat = makeFishMaterial(g.mesh.material, sw, !!g.plush);
+    const iSwim = new THREE.InstancedBufferAttribute(new Float32Array(g.count * 4), 4); iSwim.setUsage(THREE.DynamicDrawUsage);
+    const iHue = new THREE.InstancedBufferAttribute(new Float32Array(g.count), 1); iHue.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('iSwim', iSwim); geo.setAttribute('iHue', iHue);
+    const im = new THREE.InstancedMesh(geo, mat, g.count);
+    im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    im.frustumCulled = false;
+    scene.add(im);
+    const sp = { mesh: im, iSwim, iHue, sw, count: g.count, len, plush: !!g.plush, name: g.mesh.name };
+    species.push(sp);
+    // 見た目の長さ: 実物の大きさの差を少しだけ残す(マグロもネオンテトラも同じ川で泳げるように)
+    const baseL = g.plush ? 0.62 : Math.min(0.62, Math.max(0.27, 0.41 * Math.pow(len / 0.2, 0.24)));
+    for (let k = 0; k < g.count; k++, fi++) {
+      spOf[fi] = si; instOf[fi] = k;
+      scaleOf[fi] = baseL * rand(0.86, 1.14) / len;
+      // 色の順番の鍵: 種の順位に少し幅を持たせ、となりの種と少し混ざる
+      keyOf[fi] = g.rank + rand(-0.15, 1.15);
+      hueOf[fi] = g.plush ? g.hueFrac * 0.83 : ((g.start + k + 0.5) / bandTotal) * 0.83;
+      cycOf[fi] = Math.random();
+      freqOf[fi] = (sw.freq || 1.6) * rand(0.8, 1.15);
+    }
+  });
+  // 席を作る
+  slotU = new Float32Array(NS); slotR = new Float32Array(NS); slotTh = new Float32Array(NS); slotW = new Float32Array(NS);
+  for (let i = 0; i < NS; i++) {
+    slotU[i] = (i + rand(0.1, 0.9)) / NS;
+    slotR[i] = Math.pow(Math.random(), 0.7);
+    slotTh[i] = rand(0, Math.PI * 2);
+    slotW[i] = rand(0.05, 0.16) * (Math.random() < 0.5 ? -1 : 1);
+  }
+  // 最初から色順に並んでいる(法則がもう効いている状態)
+  sortFishIntoSlots();
+  // 捕食者
+  const tuna = Object.values(extras).find(x => x.role === 'predator');
+  if (tuna) {
+    const sw = tuna.ud.swim || {};
+    tuna.mesh.geometry.computeBoundingBox();
+    const bb = tuna.mesh.geometry.boundingBox;
+    if (sw.snout == null) sw.snout = bb.max.x; if (sw.length == null) sw.length = bb.max.x - bb.min.x;
+    const mat = makeFishMaterial(tuna.mesh.material, sw, false);
+    mat.userData.u.uRimK.value = 0.55; mat.userData.u.uRimSat.value = 0.15; mat.userData.u.uSat.value = 1.1; mat.userData.u.uTint.value = 0.0;
+    const geo = tuna.mesh.geometry;
+    const iSwim = new THREE.InstancedBufferAttribute(new Float32Array(4), 4); iSwim.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('iSwim', iSwim); geo.setAttribute('iHue', new THREE.InstancedBufferAttribute(new Float32Array(1), 1));
+    const im = new THREE.InstancedMesh(geo, mat, 1); im.frustumCulled = false; im.visible = false;
+    scene.add(im);
+    predator = { mesh: im, iSwim, sw, len: sw.length, active: false, p: new THREE.Vector3(), f: new THREE.Vector3(1,0,0), cyc: 0, t: 0, dur: 7, a: new THREE.Vector3(), b: new THREE.Vector3() };
+  }
+  resize();
+  buildRiver(0);
+  placeAllAtTargets(0);
+  barEl.style.width = '94%';
+  lsEl.textContent = '川を流しています';
+  try { if (renderer.compileAsync) await renderer.compileAsync(scene, camera); } catch (e) {}
+  barEl.style.width = '100%';
+  setTimeout(() => {
+    document.getElementById('load').classList.add('gone');
+    showHint();
+    if (FORCE_EV >= 1) setTimeout(() => startEvent(FORCE_EV), 1800);
+  }, 250);
+  last = performance.now();
+  requestAnimationFrame(frame);
+}
+
+// 鍵の小さい順に、帯の上流→下流の席へ並べる(法則が完全に効いた形)
+function sortFishIntoSlots() {
+  const order = Array.from({ length: N }, (_, i) => i).sort((a, b) => keyOf[a] - keyOf[b]);
+  for (let s = 0; s < NS; s++) { fishAt[s] = order[s]; slotOf[order[s]] = s; }
+}
+
+// ---------- 流れ ----------
+const PERIOD = 60;           // 帯の上の席が1周する秒数
+let flowPhase = 0;           // 0..1
+let flowDir = 1, flowDirTo = 1;
+let simT = 0;
+
+function slotTarget(s, time, out) {
+  let u = slotU[s] + flowPhase; u -= Math.floor(u);
+  riverAt(u, RA);
+  const th = slotTh[s] + time * slotW[s];
+  const r = slotR[s];
+  const widthMul = river.width * hh * (W < H * 0.95 ? 1 : 1.3) * (0.85 + 0.3 * Math.sin(u * 9.0 + 1.3));
+  const a = Math.cos(th) * r * widthMul, b = Math.sin(th) * r * widthMul * 0.75;
+  out[0] = RA.p[0] + RA.n[0]*a + RA.b[0]*b;
+  out[1] = RA.p[1] + RA.n[1]*a + RA.b[1]*b;
+  out[2] = RA.p[2] + RA.n[2]*a + RA.b[2]*b;
+  return u;
+}
+const _tg = [0, 0, 0];
+function placeAllAtTargets(time) {
+  for (let i = 0; i < N; i++) {
+    const u = slotTarget(slotOf[i], time, _tg);
+    P[i*3] = _tg[0]; P[i*3+1] = _tg[1]; P[i*3+2] = _tg[2];
+    F[i*3] = RA.t[0]; F[i*3+1] = RA.t[1]; F[i*3+2] = RA.t[2];
+    U[i*3] = 0; U[i*3+1] = 1; U[i*3+2] = 0;
+    V[i*3] = RA.t[0] * 0.3; V[i*3+1] = RA.t[1] * 0.3; V[i*3+2] = RA.t[2] * 0.3;
+    prevU[i] = u;
+  }
+}
+
+// ---------- 指 ----------
+const ptr = { down: false, x: 0, y: 0, px: 0, py: 0, vx: 0, vy: 0 };
+function setPtr(e) {
+  const r = canvas.getBoundingClientRect();
+  const nx = ((e.clientX - r.left) / r.width) * 2 - 1, ny = -(((e.clientY - r.top) / r.height) * 2 - 1);
+  ptr.vx = nx - ptr.x; ptr.vy = ny - ptr.y; ptr.x = nx; ptr.y = ny;
+}
+canvas.addEventListener('pointerdown', (e) => {
+  if (window.APKit && APKit.isUI && APKit.isUI(e.clientX, e.clientY)) return;
+  ptr.down = true; setPtr(e); ptr.vx = ptr.vy = 0; hideHint();
+  try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+});
+canvas.addEventListener('pointermove', (e) => { if (ptr.down) setPtr(e); });
+const endPtr = () => { ptr.down = false; };
+canvas.addEventListener('pointerup', endPtr); canvas.addEventListener('pointercancel', endPtr); canvas.addEventListener('pointerleave', endPtr);
+
+// ---------- 見どころ ----------
+let ev = null;               // {type, t, dur, ...}
+let lastEvMinute = -1, lastRippleMinute = -1;
+let ripple = -1;             // 光の波の位置(-1=なし)
+const EV_NAME = ['', 'PREDATOR', 'UNSORT / RESORT', 'DIVE', 'COUNTERFLOW'];
+const noteEl = document.getElementById('note');
+let noteTimer = 0;
+function note(txt) { noteEl.textContent = txt; noteEl.classList.add('show'); clearTimeout(noteTimer); noteTimer = setTimeout(() => noteEl.classList.remove('show'), 3200); }
+
+function clockMinute() {
+  const now = new Date();
+  if (FAST) { const s = Math.floor(Date.now() / 1000); return { abs: Math.floor(s / 20), m: Math.floor(s / 20), s: (s % 20) * 3 }; }
+  return { abs: Math.floor(Date.now() / 60000), m: now.getMinutes(), s: now.getSeconds(), h: now.getHours() };
+}
+function typeForMinute(m) { const k = m % 5; if (k === 0) return m === 0 ? 2 : 0; return k; }
+
+function startEvent(type) {
+  if (ev) endEvent();
+  if (type === 1 && predator) {
+    ev = { type, t: 0, dur: 24, pass: 0 };
+    launchPredator(0);
+  } else if (type === 2) {
+    ev = { type, t: 0, dur: 30, phase: 0, gap: 0, nextPass: 0, passes: 0 };
+    // ほどける: 席をばらばらに入れ替える
+    for (let s = NS - 1; s > 0; s--) { const j = Math.floor(Math.random() * (s + 1)); const a = fishAt[s]; fishAt[s] = fishAt[j]; fishAt[j] = a; }
+    for (let s = 0; s < NS; s++) slotOf[fishAt[s]] = s;
+  } else if (type === 3) {
+    ev = { type, t: 0, dur: 30, u0: rand(0.24, 0.34), side: Math.random() < 0.5 ? -1 : 1 };
+  } else if (type === 4) {
+    ev = { type, t: 0, dur: 30 };
+    flowDirTo = -1;
+  } else return;
+  note(EV_NAME[type]);
+}
+function endEvent() {
+  if (!ev) return;
+  if (ev.type === 2) sortFishIntoSlots();
+  if (ev.type === 4) flowDirTo = 1;
+  if (ev.type === 1 && predator) { predator.active = false; predator.mesh.visible = false; }
+  ev = null;
+}
+function launchPredator(k) {
+  const p = predator; p.active = true; p.mesh.visible = true; p.t = 0; p.dur = 8.5;
+  // 画面の外から外へ、帯を斜めに突っ切る
+  const ang = (k === 0 ? rand(-0.5, 0.5) : Math.PI + rand(-0.5, 0.5)) + (W < H ? rand(-0.25, 0.25) : 0);
+  const dx = Math.cos(ang), dy = Math.sin(ang);
+  const R = Math.hypot(hw, hh) * 1.25;
+  const cy = rand(-0.3, 0.3) * hh, cx = rand(-0.2, 0.2) * hw;
+  p.a.set(cx - dx * R, cy - dy * R, 0.6); p.b.set(cx + dx * R, cy + dy * R, 0.2);
+  p.p.copy(p.a); p.f.set(dx, dy, 0);
+}
+function updateEvent(dt) {
+  if (!ev) return;
+  ev.t += dt;
+  if (ev.type === 1) {
+    const p = predator;
+    if (p.active) {
+      p.t += dt;
+      const k = Math.min(p.t / p.dur, 1);
+      const e = k;  // 一定の速さで突っ切る
+      const nx = p.a.x + (p.b.x - p.a.x) * e, ny = p.a.y + (p.b.y - p.a.y) * e, nz = p.a.z + (p.b.z - p.a.z) * e + Math.sin(k * Math.PI) * 0.6;
+      p.f.set(nx - p.p.x, ny - p.p.y, nz - p.p.z); if (p.f.lengthSq() > 1e-8) p.f.normalize();
+      p.p.set(nx, ny, nz);
+      p.cyc += dt * (p.sw.freq || 1.2) * 1.6;
+      if (k >= 1) { p.active = false; p.mesh.visible = false; if (ev.pass === 0) { ev.pass = 1; ev.wait = 3.5; } }
+    } else if (ev.pass === 1 && (ev.wait -= dt) <= 0) { ev.pass = 2; launchPredator(1); }
+  } else if (ev.type === 2) {
+    // 3.5秒ばらばらに泳いだあと、となりどうしが色を比べて入れ替わる(間隔を詰めながら)
+    if (ev.t > 3.5) {
+      if (ev.gap === 0) ev.gap = Math.floor(NS / 2);
+      if (ev.t >= ev.nextPass) {
+        let swapped = 0;
+        const g = ev.gap;
+        for (let s = 0; s + g < NS; s++) {
+          const a = fishAt[s], b = fishAt[s + g];
+          if (keyOf[a] > keyOf[b]) { fishAt[s] = b; fishAt[s + g] = a; slotOf[b] = s; slotOf[a] = s + g; swapped++; }
+        }
+        ev.passes++;
+        if (g > 1) ev.gap = Math.max(1, Math.floor(g / 1.6));
+        ev.nextPass = ev.t + (g > 1 ? 1.0 : 0.6);
+        if (g === 1 && swapped === 0) ev.dur = Math.min(ev.dur, ev.t + 8);
+      }
+    }
+  } else if (ev.type === 4) {
+    if (ev.t > ev.dur - 4) flowDirTo = 1;
+  }
+  if (ev.t >= ev.dur) endEvent();
+}
+
+// ---------- カメラ ----------
+const camPos = new THREE.Vector3(0, 0, CAM_D), camLook = new THREE.Vector3();
+const _cp = new THREE.Vector3(), _cl = new THREE.Vector3();
+function updateCamera(time, dt) {
+  // ふだん: ほんの少し呼吸するように寄ったり引いたり
+  const base = new THREE.Vector3(Math.sin(time * 0.05) * 0.35, Math.sin(time * 0.037) * 0.25, CAM_D * (1 - 0.03 * Math.sin(time * 0.07)));
+  const look = new THREE.Vector3(Math.sin(time * 0.05) * 0.12, Math.sin(time * 0.037) * 0.08, 0);
+  let w = 0;
+  if (ev && ev.type === 3) {
+    const T = ev.t, D = ev.dur;
+    w = smooth01(T / 5) * (1 - smooth01((T - (D - 5)) / 5));
+    // 群れと並んで泳ぐ(群れより少しゆっくり進み、魚に追い越されていく)
+    const uc = ev.u0 + T * 0.0085;
+    let u = uc + flowPhase * 0; u -= Math.floor(u);
+    riverAt(u, RA);
+    const off = river.width * hh * 1.7;
+    _cp.set(RA.p[0] + RA.n[0] * off * ev.side + RA.b[0] * off * 0.9, RA.p[1] + RA.n[1] * off * ev.side + RA.b[1] * off * 0.9, RA.p[2] + RA.n[2] * off * ev.side + RA.b[2] * off * 0.9 + 0.6);
+    riverAt(Math.min(u + 0.05, 1), RA);
+    _cl.set(RA.p[0], RA.p[1], RA.p[2]);
+    // 少し後ろへ下げて、川の先が見えるように
+    base.lerp(_cp, w); look.lerp(_cl, w);
+  }
+  const k = 1 - Math.exp(-dt * (w > 0 ? 2.4 : 1.5));
+  camPos.lerp(base, k); camLook.lerp(look, k);
+  camera.position.copy(camPos); camera.lookAt(camLook);
+  scene.fog.density = 0.035 + 0.03 * w;
+}
+function smooth01(x) { x = Math.min(Math.max(x, 0), 1); return x * x * (3 - 2 * x); }
+
+// ---------- 1コマ ----------
+const vp = new THREE.Matrix4(), camR = new THREE.Vector3(), camUp = new THREE.Vector3(), camF = new THREE.Vector3();
+const mtx = new THREE.Matrix4();
+let last = 0, fpsAcc = 0, fpsN = 0, fpsCheckT = 0, wall0 = performance.now();
+const SUB = Math.max(1, Math.min(60, +(Q.get('sub') || 1)));   // テスト用: 1コマに何回ぶん進めるか
+function frame(now) {
+  requestAnimationFrame(frame);
+  let dt = (now - last) / 1000; last = now;
+  if (!(dt > 0)) dt = 1 / 60; dt = Math.min(dt, 1 / 24);
+  if (SUB > 1) dt = 1 / 30;
+  for (let k = 0; k < SUB; k++) step(dt);
+  bgMat.uniforms.uT.value = simT;
+  renderer.autoClear = false;
+  renderer.clear();
+  renderer.render(bgScene, bgCam);
+  renderer.render(scene, camera);
+}
+function step(dt) {
+  simT += dt;
+  // 自動で画質を合わせる(最初の数秒、重ければ解像度を下げる)
+  fpsAcc += dt; fpsN++;
+  if (fpsAcc > 2.5) { const fps = fpsN / fpsAcc; fpsAcc = 0; fpsN = 0; fpsCheckT++;
+    if (fps < 40 && dpr > 1.0 && fpsCheckT < 8) { dpr = Math.max(1.0, dpr - 0.35); renderer.setPixelRatio(dpr); resize(); } }
+
+  // 時計で見どころ
+  const cm = clockMinute();
+  if (cm.abs !== lastRippleMinute && cm.s < 2) { lastRippleMinute = cm.abs; ripple = 0; }
+  if (FORCE_EV < 0 && cm.abs !== lastEvMinute && cm.s >= 10 && cm.s < 40) {
+    lastEvMinute = cm.abs;
+    const type = typeForMinute(cm.m);
+    if (type > 0 && !ev) startEvent(type);
+  }
+  updateEvent(dt);
+
+  // 川筋(✦で少しずつ形を変える)
+  for (const k in riverTo) river[k] += (riverTo[k] - river[k]) * (1 - Math.exp(-dt * 0.5));
+  buildRiver(simT);
+  flowDir += (flowDirTo - flowDir) * (1 - Math.exp(-dt * 0.9));
+  flowPhase += dt * flowDir / PERIOD; flowPhase -= Math.floor(flowPhase);
+  if (ripple >= 0) { ripple += dt / 4.5; if (ripple > 1.25) ripple = -1; }
+
+  updateCamera(simT, dt);
+  camera.updateMatrixWorld();
+  vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  camera.matrixWorld.extractBasis(camR, camUp, camF);
+  const tanH = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const aspect = W / H;
+  const e = vp.elements;
+  const ptrOn = ptr.down;
+  const PR = 0.25;  // 指がよけさせる半径(画面の高さの1/8)
+  const pa = predator && predator.active;
+  const ppx = pa ? predator.p.x : 0, ppy = pa ? predator.p.y : 0, ppz = pa ? predator.p.z : 0;
+  const PRR = TUNA_L * 0.75;
+  const scramble = ev && ev.type === 2;
+  const K = scramble ? 4.5 : 7.0, C = 2 * Math.sqrt(K) * (scramble ? 0.7 : 0.9);
+  const vmax = scramble ? 5.5 : 4.0;
+  const decay = Math.exp(-dt * (ptrOn ? 0.5 : 0.85));
+  const flowSp = riverLen / PERIOD * Math.abs(flowDir);
+
+  for (let i = 0; i < N; i++) {
+    const i3 = i * 3;
+    const u = slotTarget(slotOf[i], simT, _tg);
+    // 帯の端から端へ回ったら(画面の外)、そのまま移す
+    if (Math.abs(u - prevU[i]) > 0.5) {
+      P[i3] = _tg[0] + OFF[i3]; P[i3+1] = _tg[1] + OFF[i3+1]; P[i3+2] = _tg[2] + OFF[i3+2];
+    }
+    prevU[i] = u;
+    const tx = RA.t[0] * flowDir, ty = RA.t[1] * flowDir, tz = RA.t[2] * flowDir;
+    // 指: 画面の上での距離でよける
+    if (ptrOn) {
+      const x = P[i3], y = P[i3+1], z = P[i3+2];
+      const cw = e[3]*x + e[7]*y + e[11]*z + e[15];
+      if (cw > 0.1) {
+        const sx = (e[0]*x + e[4]*y + e[8]*z + e[12]) / cw, sy = (e[1]*x + e[5]*y + e[9]*z + e[13]) / cw;
+        const dx = (sx - ptr.x) * aspect, dy = sy - ptr.y;
+        const d = Math.hypot(dx, dy);
+        if (d < PR) {
+          const f = (1 - d / PR); const f2 = f * f;
+          const wpn = cw * tanH;          // 画面の1単位 → 世界の長さ
+          const ux = d > 1e-4 ? dx / d : 1, uy = d > 1e-4 ? dy / d : 0;
+          const push = f2 * 10 * wpn * dt;
+          OFF[i3]   += (camR.x * ux + camUp.x * uy) * push + camF.x * f2 * 0.6 * dt * -1;
+          OFF[i3+1] += (camR.y * ux + camUp.y * uy) * push;
+          OFF[i3+2] += (camR.z * ux + camUp.z * uy) * push + f2 * 1.2 * dt;
+        }
+      }
+    }
+    // クロマグロ: 近いほど強くよける
+    if (pa) {
+      const dx = P[i3] - ppx, dy = P[i3+1] - ppy, dz = P[i3+2] - ppz;
+      const d = Math.hypot(dx, dy, dz);
+      if (d < PRR) {
+        const f = 1 - d / PRR; const push = f * f * 16 * dt / Math.max(d, 0.05);
+        OFF[i3] += dx * push; OFF[i3+1] += dy * push; OFF[i3+2] += dz * push * 0.6;
+      }
+    }
+    OFF[i3] *= decay; OFF[i3+1] *= decay; OFF[i3+2] *= decay;
+    const gx = _tg[0] + OFF[i3], gy = _tg[1] + OFF[i3+1], gz = _tg[2] + OFF[i3+2];
+    // ばねで席へ(流れの速さは目標の動きに入っている)
+    let vx = V[i3], vy = V[i3+1], vz = V[i3+2];
+    vx += (K * (gx - P[i3]) - C * (vx - tx * flowSp)) * dt;
+    vy += (K * (gy - P[i3+1]) - C * (vy - ty * flowSp)) * dt;
+    vz += (K * (gz - P[i3+2]) - C * (vz - tz * flowSp)) * dt;
+    const sp = Math.hypot(vx, vy, vz);
+    if (sp > vmax) { const s = vmax / sp; vx *= s; vy *= s; vz *= s; }
+    V[i3] = vx; V[i3+1] = vy; V[i3+2] = vz;
+    P[i3] += vx * dt; P[i3+1] += vy * dt; P[i3+2] += vz * dt;
+    // 向き: 泳ぐ向き + 流れの向き
+    let fx = vx + tx * 0.35, fy = vy + ty * 0.35, fz = vz + tz * 0.35;
+    let fl = Math.hypot(fx, fy, fz) || 1; fx /= fl; fy /= fl; fz /= fl;
+    const ox = F[i3], oy = F[i3+1], oz = F[i3+2];
+    const kf = 1 - Math.exp(-dt * 5.0);
+    let nx = ox + (fx - ox) * kf, ny = oy + (fy - oy) * kf, nz = oz + (fz - oz) * kf;
+    fl = Math.hypot(nx, ny, nz) || 1; nx /= fl; ny /= fl; nz /= fl;
+    // 背中: 世界の上を向こうとする(縦に泳ぐ所では前の背中を保つ)
+    let ux = U[i3], uy = U[i3+1], uz = U[i3+2];
+    let wx = 0 - ny * 0, wy = 1, wz = 0;
+    let dd = wx * nx + wy * ny + wz * nz;
+    wx -= nx * dd; wy -= ny * dd; wz -= nz * dd;
+    let wl = Math.hypot(wx, wy, wz);
+    if (wl < 0.45) {
+      // ほぼ真上/真下へ泳ぐ: 横腹がカメラを向く背中の向き(前の背中に近い方)
+      let cx = ny * camF.z - nz * camF.y, cy = nz * camF.x - nx * camF.z, cz = nx * camF.y - ny * camF.x;
+      const cl = Math.hypot(cx, cy, cz) || 1; cx /= cl; cy /= cl; cz /= cl;
+      if (cx * ux + cy * uy + cz * uz < 0) { cx = -cx; cy = -cy; cz = -cz; }
+      const b = (0.45 - wl) / 0.45;
+      wx = wx * (1 - b) + cx * b * 0.45; wy = wy * (1 - b) + cy * b * 0.45; wz = wz * (1 - b) + cz * b * 0.45;
+      wl = Math.hypot(wx, wy, wz) || 1;
+    }
+    wx /= wl; wy /= wl; wz /= wl;
+    const ku = 1 - Math.exp(-dt * 3.0);
+    ux += (wx - ux) * ku; uy += (wy - uy) * ku; uz += (wz - uz) * ku;
+    dd = ux * nx + uy * ny + uz * nz; ux -= nx * dd; uy -= ny * dd; uz -= nz * dd;
+    const ul = Math.hypot(ux, uy, uz) || 1; ux /= ul; uy /= ul; uz /= ul;
+    // 旋回の曲がり
+    const turn = ((oy * nz - oz * ny) * ux + (oz * nx - ox * nz) * uy + (ox * ny - oy * nx) * uz) / Math.max(dt, 1e-3);
+    bendOf[i] += (Math.max(-0.35, Math.min(0.35, turn * 0.06)) - bendOf[i]) * (1 - Math.exp(-dt * 6));
+    F[i3] = nx; F[i3+1] = ny; F[i3+2] = nz; U[i3] = ux; U[i3+1] = uy; U[i3+2] = uz;
+    // 光の波(毎分0秒): 上流から下流へ走り、魚が少し身をひるがえす
+    let gl = 0;
+    if (ripple >= 0) { const du = (u - ripple) / 0.05; gl = Math.exp(-du * du); }
+    glintOf[i] += (gl - glintOf[i]) * (1 - Math.exp(-dt * 10));
+    let rx = ux, ry = uy, rz = uz;
+    if (glintOf[i] > 0.01) {
+      const r = glintOf[i] * 1.1 * ((i & 1) ? 1 : -1);
+      const cs = Math.cos(r), sn = Math.sin(r);
+      const sx = ny * uz - nz * uy, sy = nz * ux - nx * uz, sz = nx * uy - ny * ux;
+      rx = ux * cs + sx * sn; ry = uy * cs + sy * sn; rz = uz * cs + sz * sn;
+    }
+    // 泳ぎ
+    const spd = sp / Math.max(flowSp, 0.2);
+    cycOf[i] += dt * freqOf[i] * (0.55 + 0.45 * Math.min(spd, 2.5));
+    const amp = 0.65 + 0.35 * Math.min(spd, 2.2);
+    // 行列(模型は +X が頭、+Y が背中)
+    const s = scaleOf[i];
+    const zx = ny * rz - nz * ry, zy = nz * rx - nx * rz, zz = nx * ry - ny * rx;
+    const sp_ = species[spOf[i]], k = instOf[i];
+    const me = sp_.mesh.instanceMatrix.array, o16 = k * 16;
+    me[o16] = nx * s; me[o16+1] = ny * s; me[o16+2] = nz * s; me[o16+3] = 0;
+    me[o16+4] = rx * s; me[o16+5] = ry * s; me[o16+6] = rz * s; me[o16+7] = 0;
+    me[o16+8] = zx * s; me[o16+9] = zy * s; me[o16+10] = zz * s; me[o16+11] = 0;
+    me[o16+12] = P[i3]; me[o16+13] = P[i3+1]; me[o16+14] = P[i3+2]; me[o16+15] = 1;
+    const sa = sp_.iSwim.array, o4 = k * 4;
+    sa[o4] = cycOf[i]; sa[o4+1] = amp; sa[o4+2] = bendOf[i]; sa[o4+3] = glintOf[i];
+    sp_.iHue.array[k] = hueOf[i];
+  }
+  for (const sp of species) { sp.mesh.instanceMatrix.needsUpdate = true; sp.iSwim.needsUpdate = true; sp.iHue.needsUpdate = true; }
+  if (predator && predator.active) {
+    const p = predator, s = TUNA_L / p.len;
+    const f = p.f; let up = new THREE.Vector3(0, 1, 0); up.addScaledVector(f, -f.dot(up)); if (up.lengthSq() < 1e-4) up.set(0, 0, 1); up.normalize();
+    const z = new THREE.Vector3().crossVectors(f, up);
+    mtx.makeBasis(f.clone().multiplyScalar(s), up.multiplyScalar(s), z.multiplyScalar(s)); mtx.setPosition(p.p);
+    p.mesh.setMatrixAt(0, mtx); p.mesh.instanceMatrix.needsUpdate = true;
+    p.iSwim.array[0] = p.cyc; p.iSwim.array[1] = 1.3; p.iSwim.array[2] = 0; p.iSwim.array[3] = 0; p.iSwim.needsUpdate = true;
+  }
+
+}
+
+// ---------- 大きさ ----------
+function resize() {
+  W = window.innerWidth; H = window.innerHeight;
+  renderer.setSize(W, H, false);
+  camera.aspect = W / H;
+  // 縦長でも横長でも、川が画面いっぱいに入るように
+  camera.fov = W < H ? 40 : 34;
+  camera.updateProjectionMatrix();
+  hh = CAM_D * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  hw = hh * camera.aspect;
+}
+window.addEventListener('resize', () => { resize(); });
+
+// ---------- ヒント ----------
+const hintEl = document.getElementById('hint');
+let hintTimer = 0;
+function showHint() {
+  hintEl.innerHTML = 'なぞると、虹の帯が割れる<br>5分のあいだに、川の見どころがひと巡り';
+  hintEl.classList.add('show');
+  hintTimer = setTimeout(hideHint, 7000);
+}
+function hideHint() { clearTimeout(hintTimer); hintEl.classList.remove('show'); }
+
+// ---------- 画面を消さない ----------
+let awake = null;
+function keepAwake() {
+  if (!navigator.wakeLock || awake || document.visibilityState !== 'visible') return;
+  navigator.wakeLock.request('screen').then(l => { awake = l; l.addEventListener('release', () => { awake = null; }); }).catch(() => {});
+}
+document.addEventListener('visibilitychange', keepAwake);
+window.addEventListener('pointerdown', keepAwake, { once: true });
+keepAwake();
+
+// ---------- ボタン ----------
+let nextEvBtn = 1;
+if (window.APKit) APKit.init({
+  canvas, gifName: 'rainbow-river-loop', clockFormat: 'spec',
+  dock: true, autoHide: true, fullscreenButton: false,
+  buttons: [
+    { label: '✦', name: 'mutate', onClick: () => {   // 川筋を変える
+      riverTo = { amp: rand(0.55, 0.8), top: rand(0.62, 0.78), depth: rand(0.05, 0.3), wob: rand(0.015, 0.07), width: rand(0.12, 0.19), twist: 0, ph1: rand(0, 6.28), ph2: rand(0, 6.28) };
+      for (let i = 0; i < NS; i++) { slotW[i] = rand(0.05, 0.2) * (Math.random() < 0.5 ? -1 : 1); }
+      note('NEW RIVERBED');
+    } },
+    { label: '▶', name: 'event', onClick: () => { startEvent(nextEvBtn); nextEvBtn = nextEvBtn % 4 + 1; } },   // 次の見どころを今見る
+    { label: '↻', name: 'reset', onClick: () => { endEvent(); riverTo = { ...RIVER0 }; flowDirTo = 1; sortFishIntoSlots(); note('RAINBOW RIVER'); } }
+  ]
+});
+
+init().catch((err) => {
+  console.error(err);
+  lsEl.textContent = '読み込みに失敗しました。開き直してみてください';
+});
+</script>
+</body>
+</html>
