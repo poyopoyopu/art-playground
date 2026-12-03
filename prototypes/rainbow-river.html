@@ -14,8 +14,9 @@
        150秒で川の中を下流へ進んで上流へ戻り、横・前・斜めへゆっくり回り込む。マグロは目の前を横切る。潜っている間は「ほどける→並び直す」と「潜る」は出さない(見どころはマグロと逆流だけ)。次に開いたときも覚えている。?dive=1/0) / ↻ 元の川に戻す。
      水の表現(2026/12/03 おっちゃん「Dに進んでくれ」): 魚の体に水面からの揺れる光の網目が映る(潜るほど強い)/遠い魚ほど赤→緑の順に色が抜けて深い青に沈む/
        潜るほど背景が深い青になり、上からの光の筋がゆらゆら揺れる。丸いボケ玉は使わない。
+     ひれ(同日 おっちゃん「やはりヒレかな、ホウボウとかせっかくのヒレが勿体無いよね」): 胸びれは元データの付け根を軸に羽ばたきながら開いたり閉じたりし、ほかのひれは縁ほど旗のように波打つ(assets/rainbow-river/fins.bin)。
      群れの影(同日 おっちゃん「ただ上から被せてるだけでしょ？」→「普通で」): 上にいる魚(とクロマグロ)が日の光をさえぎり、群れの下側・内側の魚ほど暗くなり、揺れる光の網目も届かない。毎コマ全部の魚で数え直す。
-     テスト用: ?ev=1〜4(読み込み後すぐにその見どころ)、?fast=1(見どころの間隔を20秒に)、?n=匹数、?dpr=、?caust=揺れる光の倍率(0で消える)、?shade=0(群れの影を消す)、?dbg=1(__rrShade()で影の数字)。 -->
+     テスト用: ?ev=1〜4(読み込み後すぐにその見どころ)、?fast=1(見どころの間隔を20秒に)、?n=匹数、?dpr=、?caust=揺れる光の倍率(0で消える)、?shade=0(群れの影を消す)、?fins=0(ひれを動かさない)、?dbg=1(__rrShade()で影の数字)。 -->
 <html lang="ja">
 <head>
 <meta charset="utf-8">
@@ -70,6 +71,8 @@ const FORCE_EV = Q.has('ev') ? +Q.get('ev') : -1;
 const CAUST_MUL = Q.has('caust') ? +Q.get('caust') : 1;   // テスト用: 揺れる光の強さの倍率(0で消える)
 const SHADE_ON = Q.get('shade') !== '0';                   // テスト用: ?shade=0 で群れの影を消す
 const MODEL_URL = '../assets/rainbow-river/fish.glb';
+const FINS_URL = '../assets/rainbow-river/fins.bin';   // ひれの印(元データの _FIN/_PIV を写したもの。README参照)
+const FINS_ON = Q.get('fins') !== '0';                    // テスト用: ?fins=0 でひれを動かさない
 
 // ---------- 画面 ----------
 const canvas = document.getElementById('c');
@@ -150,6 +153,11 @@ float rrH(float x){
   float A = uEnv.x + uEnv.y*s + uEnv.z*s*s;
   return uLen * uAmp * iSwim.y * A * sin(6.2831853*(s/uLam - iSwim.x)) + iSwim.z * uLen * s * s;
 }
+attribute vec2 aFin;    // ひれの印(x=種類 0体 1ひれ 2胸びれ+Z 3胸びれ-Z, y=重み)。assets/rainbow-river/fins.bin から
+uniform vec3 uPivP, uPivN;
+uniform float uWT, uFlutA;
+mat3 rrRot(vec3 a, float t){ float c = cos(t), s = sin(t), k = 1.0 - c;
+  return mat3(c + a.x*a.x*k, a.y*a.x*k + a.z*s, a.z*a.x*k - a.y*s, a.x*a.y*k - a.z*s, c + a.y*a.y*k, a.z*a.y*k + a.x*s, a.x*a.z*k + a.y*s, a.y*a.z*k - a.x*s, c + a.z*a.z*k); }
 vec3 rrHsv(float h, float s, float v){ vec3 k = clamp(abs(mod(h*6.0+vec3(0.0,4.0,2.0),6.0)-3.0)-1.0, 0.0, 1.0); return v*mix(vec3(1.0), k, s); }
 `;
 // 潜っている度合い(0..1)。潜るほど虹の細工を弱めて、魚本来の色に戻す
@@ -188,7 +196,7 @@ float rrCaust(vec3 w, float t){
   return m*m*m * smoothstep(1.6, 0.5, fw);
 }
 `;
-function makeFishMaterial(srcMat, sw, isPlush) {
+function makeFishMaterial(srcMat, sw, isPlush, fin) {
   const m = new THREE.MeshStandardMaterial({
     map: srcMat.map || null, color: 0xffffff, roughness: isPlush ? 0.9 : 0.42, metalness: isPlush ? 0.0 : 0.12,
     side: THREE.DoubleSide, alphaTest: 0.5, alphaToCoverage: true, transparent: false, envMapIntensity: 0.7
@@ -199,6 +207,8 @@ function makeFishMaterial(srcMat, sw, isPlush) {
     uSnout: { value: sw.snout ?? 0.1 }, uLen: { value: sw.length ?? 0.2 }, uLam: { value: sw.lambda ?? 0.95 },
     uAmp: { value: (sw.amp ?? 0.7) * (isPlush ? 0.5 : 1) }, uEnv: { value: new THREE.Vector3(env[0], env[1], env[2]) },
     uDive: UDIVE, ...UWATER,
+    uPivP: { value: new THREE.Vector3(...((fin && fin.pp) || [0, 0, 0])) }, uPivN: { value: new THREE.Vector3(...((fin && fin.pn) || [0, 0, 0])) },
+    uFlutA: { value: isPlush ? 0.0 : 0.07 },
     uSat: { value: isPlush ? 1.0 : 1.3 }, uRimK: { value: 1.0 }, uRimSat: { value: 0.82 }, uTint: { value: isPlush ? 0.0 : 0.5 }
   };
   m.onBeforeCompile = (sh) => {
@@ -206,6 +216,28 @@ function makeFishMaterial(srcMat, sw, isPlush) {
     sh.vertexShader = FISH_VERT_HEAD + sh.vertexShader
       .replace('#include <beginnormal_vertex>', `
         vec3 objectNormal = vec3(normal);
+        // ひれ(2026/12/03 おっちゃん「やはりヒレかな、ホウボウとかせっかくのヒレが勿体無いよね」)
+        //  胸びれ: 元データの付け根(左右)を軸に、羽ばたきながら開いたり閉じたりする。先ほど遅れてしなる
+        //  ほかのひれ: 体から遠い縁ほど、旗のように前から後ろへ波打つ
+        mat3 rrR = mat3(1.0); vec3 rrPv = vec3(0.0); float rrFz = 0.0;
+        {
+          float fk = floor(aFin.x + 0.5), fwt = aFin.y;
+          if (fk > 1.5) {
+            float sd = fk < 2.5 ? 1.0 : -1.0;
+            rrPv = sd > 0.0 ? uPivP : uPivN;
+            float seed = iHue * 113.0 + (sd > 0.0 ? 0.0 : 1.7);
+            float ph = uWT * (0.5 + 0.35 * fract(seed * 7.31)) + fract(seed * 3.17);
+            float ang = 0.45 * (0.5 - 0.5 * cos(6.2831853 * ph - fwt * 0.9));
+            ang += 0.25 * (0.5 + 0.5 * sin(uWT * (0.21 + 0.12 * fract(seed * 5.1)) + seed * 2.0));
+            rrR = rrRot(normalize(vec3(0.2, 1.0, 0.0)), sd * fwt * ang);
+          } else if (fk > 0.5) {
+            float s = clamp((uSnout - position.x) / uLen, 0.0, 1.0);
+            float seed = iHue * 71.0;
+            float arg = 6.2831853 * ((1.2 + 0.6 * fract(seed * 3.3)) * uWT - s * 2.5 - position.y / uLen * 1.5) + seed;
+            rrFz = uLen * uFlutA * pow(fwt, 1.5) * (sin(arg) + 0.35 * sin(1.7 * arg + 1.3));
+          }
+        }
+        objectNormal = rrR * objectNormal;
         float rrE = 0.004 * uLen;
         float rrD = (rrH(position.x + rrE) - rrH(position.x - rrE)) / (2.0*rrE);
         objectNormal = normalize(vec3(objectNormal.x - rrD*objectNormal.z, objectNormal.y, objectNormal.z));
@@ -215,7 +247,7 @@ function makeFishMaterial(srcMat, sw, isPlush) {
         vRim = rrHsv(iHue, uRimSat, 1.0);
         vGlint = iSwim.w;
         vShade = iShade;`)
-      .replace('#include <begin_vertex>', `vec3 transformed = vec3(position); transformed.z += rrH(position.x);
+      .replace('#include <begin_vertex>', `vec3 transformed = rrPv + rrR * (vec3(position) - rrPv); transformed.z += rrFz; transformed.z += rrH(transformed.x);
         #ifdef USE_INSTANCING
           mat4 rrM = modelMatrix * instanceMatrix;
         #else
@@ -253,7 +285,7 @@ function makeFishMaterial(srcMat, sw, isPlush) {
         }
         #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => 'rr-fish-4';
+  m.customProgramCacheKey = () => 'rr-fish-5';
   return m;
 }
 
@@ -364,6 +396,22 @@ async function fetchWithProgress(url) {
 }
 
 function rand(a, b) { return a + Math.random() * (b - a); }
+// ひれの印: [u32 JSONの長さ][JSON][頂点ごとに u8 種類, u8 重み]。読めなければ、ひれは動かない(体の泳ぎはそのまま)
+let FINS = null;
+function parseFins(ab) {
+  if (!ab) return null;
+  try {
+    const jl = new DataView(ab).getUint32(0, true);
+    const js = JSON.parse(new TextDecoder().decode(new Uint8Array(ab, 4, jl)));
+    return { meshes: js.meshes, data: new Uint8Array(ab, 4 + jl) };
+  } catch (e) { console.warn('fins', e); return null; }
+}
+function attachFins(geo, name) {
+  const n = geo.attributes.position.count, a = new Float32Array(n * 2);
+  const e = FINS && FINS.meshes[name];
+  if (e && e.count === n) for (let i = 0; i < n; i++) { a[i*2] = FINS.data[e.off + i*2]; a[i*2+1] = FINS.data[e.off + i*2 + 1] / 255; }
+  geo.setAttribute('aFin', new THREE.BufferAttribute(a, 2));
+}
 // 圧縮で整数になった形を、元の大きさ(メートル)の小数に戻す(泳ぎの値がメートルなので)
 function bakeGeometry(mesh) {
   const src = mesh.geometry, m4 = mesh.matrixWorld, nm = new THREE.Matrix3().getNormalMatrix(m4);
@@ -387,7 +435,9 @@ function bakeGeometry(mesh) {
 }
 
 async function init() {
+  const finsP = FINS_ON ? fetch(FINS_URL).then(r => r.ok ? r.arrayBuffer() : null).catch(() => null) : Promise.resolve(null);
   const buf = await fetchWithProgress(MODEL_URL);
+  FINS = parseFins(await finsP);
   lsEl.textContent = '色を並べています';
   await MeshoptDecoder.ready;
   const gltf = await new Promise((ok, ng) => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parse(buf, '', ok, ng));
@@ -400,6 +450,7 @@ async function init() {
   for (const mesh of nodes) {
     const ud = mesh.userData && Object.keys(mesh.userData).length ? mesh.userData : (mesh.parent && mesh.parent.userData) || {};
     mesh.geometry = bakeGeometry(mesh);
+    attachFins(mesh.geometry, mesh.name);
     const role = ud.role || 'band';
     if (role === 'band') band.push({ mesh, ud });
     else if (role === 'hi') hiOf[ud.base] = mesh;
@@ -448,7 +499,7 @@ async function init() {
     const len = sw.length || (bb.max.x - bb.min.x);
     if (sw.snout == null) sw.snout = bb.max.x;
     if (sw.length == null) sw.length = len;
-    const mat = makeFishMaterial(g.mesh.material, sw, !!g.plush);
+    const mat = makeFishMaterial(g.mesh.material, sw, !!g.plush, FINS && FINS.meshes[g.mesh.name]);
     const iSwim = new THREE.InstancedBufferAttribute(new Float32Array(g.count * 4), 4); iSwim.setUsage(THREE.DynamicDrawUsage);
     const iHue = new THREE.InstancedBufferAttribute(new Float32Array(g.count), 1); iHue.setUsage(THREE.DynamicDrawUsage);
     const iShade = new THREE.InstancedBufferAttribute(new Float32Array(g.count).fill(1), 1); iShade.setUsage(THREE.DynamicDrawUsage);
@@ -510,7 +561,7 @@ async function init() {
     tuna.mesh.geometry.computeBoundingBox();
     const bb = tuna.mesh.geometry.boundingBox;
     if (sw.snout == null) sw.snout = bb.max.x; if (sw.length == null) sw.length = bb.max.x - bb.min.x;
-    const mat = makeFishMaterial(tuna.mesh.material, sw, false);
+    const mat = makeFishMaterial(tuna.mesh.material, sw, false, FINS && FINS.meshes[tuna.mesh.name]);
     mat.userData.u.uRimK.value = 0.55; mat.userData.u.uRimSat.value = 0.15; mat.userData.u.uSat.value = 1.1; mat.userData.u.uTint.value = 0.0;
     const geo = tuna.mesh.geometry;
     const iSwim = new THREE.InstancedBufferAttribute(new Float32Array(4), 4); iSwim.setUsage(THREE.DynamicDrawUsage);
