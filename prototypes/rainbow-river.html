@@ -29,6 +29,9 @@
        その種のうちカメラにいちばん近い1匹に寄って、タップと同じく約10秒ついていく。クロマグロは、いなければ呼んでから追いかける。
      小さい魚を増やす(同日 おっちゃん「小さいやつだけ増やして1000は？」): 大きい魚は800匹のときの数のまま、体長10cm以下の魚にだけ200匹を足して約1000匹。
        席の間隔をその席の魚の体の長さに合わせて、小さい魚の所を密にした(等間隔のままだと区間が伸びるだけ)。?small=0 で前の800匹。
+     イカの狩り(同日 おっちゃん「エビ？を使いたいよね」→「イカの狩り」): 1分半〜2分半おきに、テナガエビ(Squid & Shrimp Kit、2.2倍で描く)がアオリイカの前を横切り、
+       イカが色を濃くして近寄り、触腕を一瞬で伸ばしてつかまえる(4割は、エビが後ろへ跳ねて逃げ、触腕が空を切る)。潜っている間はカメラがそのイカについていく。
+       📖の「イカの狩り(テナガエビ)」で今すぐ見られる。エビもタップで名前が出る。テスト用 ?hunt=0(無し)/?hunt=秒(最初の狩りまで)、?huntok=1/0(つかまえる/逃げる)。
      テスト用: ?diveflow=倍率(潜っている間に何倍遅くするか、既定2.5)、?mouth=0(エラを止める)、?jaw=1(やめた口パクを戻す)、?sz=乗数(潜っている間の魚の大きさの差。既定0.45)、?squid=0(イカを出さない)、?sqn=イカの杯数、?shot=0〜4(潜っている間のカメラをその角度に止める。0横 1斜め前 2真上 3後ろ斜め 4下から)、?ev=1〜4(読み込み後すぐにその見どころ)、?fast=1(見どころの間隔を20秒に)、?n=匹数、?dpr=、?caust=揺れる光の倍率(0で消える)、?shade=0(群れの影を消す)、?fins=0(ひれを動かさない)、?dbg=1(__rrShade()で影の数字)。 -->
 <html lang="ja">
 <head>
@@ -105,6 +108,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { MeshoptDecoder } from '../assets/vendor/meshopt/meshopt_decoder.module.js';
 import { loadSquids, createSquid } from '../assets/squid/squid-kit.js';   // イカ(Squid & Shrimp Kit、CC0)。assets/squid/README.md
 import { NOTES } from '../assets/rainbow-river/notes.js';                  // タップした魚の和名とひとこと説明
+import { createShrimp } from '../assets/squid/shrimp-kit.js';             // テナガエビ(同じキットのエビ、CC0)。イカの狩りに使う
 
 const Q = new URLSearchParams(location.search);
 const FAST = Q.get('fast') === '1';
@@ -725,7 +729,7 @@ async function init() {
   }, 250);
   last = performance.now();
   requestAnimationFrame(frame);
-  initSquids();   // イカは魚のあとで、待たずに読む(読めなくても魚はそのまま)
+  initSquids().then(initPrawn);   // イカは魚のあとで(エビはイカのあと)、待たずに読む(読めなくても魚はそのまま)
 }
 
 // 鍵の小さい順に、帯の上流→下流の席へ並べる(法則が完全に効いた形)
@@ -1009,13 +1013,14 @@ function onTap(cx, cy) {
   for (let i = 0; i < N; i++) test(P[i*3], P[i*3+1], P[i*3+2], scaleOf[i] * species[spOf[i]].len, { kind: 'fish', i });
   if (predator && predator.active) test(predator.p.x, predator.p.y, predator.p.z, TUNA_L, { kind: 'tuna' });
   for (const sq of squids) { sq.a.getCenter(_fc); test(_fc.x, _fc.y, _fc.z, 0.45 * SQ_S, { kind: 'squid', sq }); }
+  if (prawn && prawn.g.visible) { prawn.a.getCenter(_fc); test(_fc.x, _fc.y, _fc.z, 0.3 * SQ_S, { kind: 'prawn' }); }   // 小さいので当たりを甘めに
   if (!best) { endFocus(); return; }
   startFocus(best);
 }
-function startFocus(c) {
-  const key = c.kind === 'fish' ? species[spOf[c.i]].name : c.kind === 'tuna' ? 'kuromaguro' : 'aori';
-  const nt = noteFor(key) || [(c.kind === 'fish' && species[spOf[c.i]].sw.name) || key, ''];
-  focus = { ...c, t: 0, dur: FOCUS_DUR, side: new THREE.Vector3() };
+function startFocus(c, label) {
+  const key = c.kind === 'fish' ? species[spOf[c.i]].name : c.kind === 'tuna' ? 'kuromaguro' : c.kind === 'prawn' ? 'tenaga' : 'aori';
+  const nt = label || noteFor(key) || [(c.kind === 'fish' && species[spOf[c.i]].sw.name) || key, ''];
+  focus = { ...c, t: 0, dur: c.dur || FOCUS_DUR, side: new THREE.Vector3() };
   if (focusPos(_fp, _ff)) { focus.side.copy(camera.position).sub(_fp); focus.side.y = 0; }
   if (focus.side.lengthSq() < 1e-6) focus.side.set(0, 0, 1);
   focus.side.normalize();
@@ -1045,6 +1050,7 @@ function buildList() {
   sec('ときどき・まぎれこみ');
   if (predator) add(noteFor('kuromaguro')[0], '#5d7286', { kind: 'tuna' });
   if (SQUID_ON) add(noteFor('aori')[0], '#d8c6ae', { kind: 'squid' });
+  if (SQUID_ON && HUNT_ON) add('イカの狩り(テナガエビ)', '#b8a07a', { kind: 'hunt' });
   species.forEach((sp, si) => { if (sp.plush) add((noteFor(sp.name) || [sp.name])[0], chip(sp.name.startsWith('plush_blue') ? 212 : 300, true), { kind: 'fish', si }); });
 }
 function openList() { buildList(); hideHint(); flistEl.classList.add('show'); }
@@ -1073,6 +1079,11 @@ function resolvePending() {
     if (!predator) return;
     if (!predator.active) startEvent(1);
     if (predator.active) startFocus({ kind: 'tuna' });
+  } else if (it.kind === 'hunt') {
+    // いま狩りの最中ならそのイカを、そうでなければ今すぐ狩りを始めて追いかける
+    endFocus();
+    if (hunt) startFocus({ kind: 'squid', sq: hunt.sq, dur: 14, hunt: true }, HUNT_NOTE);
+    else if (startHunt()) huntWait = rand(80, 150);
   } else if (squids.length) {
     let best = squids[0], bd = 1e9;
     for (const sq of squids) { sq.a.getCenter(_fc); const d = _fc.distanceTo(camera.position); if (d < bd) { bd = d; best = sq; } }
@@ -1082,13 +1093,21 @@ function resolvePending() {
 function focusLen() {
   if (!focus) return 0.3;
   if (focus.kind === 'fish') return scaleOf[focus.i] * species[spOf[focus.i]].len;
-  return focus.kind === 'tuna' ? TUNA_L : 0.45 * SQ_S;
+  if (focus.kind === 'squid' && focus.span) return Math.max(0.45 * SQ_S, focus.span * 1.35);
+  return focus.kind === 'tuna' ? TUNA_L : focus.kind === 'prawn' ? 0.16 * SQ_S * PRAWN_S : 0.45 * SQ_S;
 }
 function focusPos(outP, outF) {   // 追いかける相手の位置と向き(見失ったら false)
   if (!focus) return false;
   if (focus.kind === 'fish') { const i3 = focus.i * 3; outP.set(P[i3], P[i3+1], P[i3+2]); outF.set(F[i3], F[i3+1], F[i3+2]); return true; }
   if (focus.kind === 'tuna') { if (!predator || !predator.active) return false; outP.copy(predator.p); outF.copy(predator.f); return true; }
-  focus.sq.a.getCenter(outP); focus.sq.a.object.getWorldDirection(outF); return true;   // キットのイカは +Z が前
+  if (focus.kind === 'prawn') {
+    if (!prawn || !prawn.g.visible) return false;
+    prawn.a.getCenter(outP); prawn.g.updateMatrixWorld(); outF.set(1, 0, 0).transformDirection(prawn.g.matrixWorld); return true;   // エビは +X が頭
+  }
+  focus.sq.a.getCenter(outP); focus.sq.a.object.getWorldDirection(outF);   // キットのイカは +Z が前
+  if (focus.hunt && hunt && hunt.sq === focus.sq && prawn && prawn.g.visible) { prawn.a.getCenter(_fc); focus.span = outP.distanceTo(_fc); outP.lerp(_fc, 0.5); }   // 狩りの間は、イカとエビの中間を見る
+  else focus.span = 0;
+  return true;
 }
 // カメラの行き先(base/look)を、追いかける魚の横へ寄せる。戻り値は寄せた度合い
 function focusCamera(dt, base, look) {
@@ -1101,7 +1120,7 @@ function focusCamera(dt, base, look) {
   const L = focusLen();
   // 体がまるごと画面の幅に収まる距離(縦長の画面は横が狭いので、そのぶん離れる。体の長さが画面の幅の約6割)
   const tanH = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), asp = Math.min(W / H, 1.3);
-  const dist = focus.kind === 'tuna' ? TUNA_L * 1.1 : Math.min(3.0, Math.max(0.55, 0.8 * L / (tanH * asp)));
+  const dist = focus.kind === 'tuna' ? TUNA_L * 1.1 : Math.min(focus.span ? 4.5 : 3.0, Math.max(0.55, 0.8 * L / (tanH * asp)));
   // 横腹を見る: 体の横向き(前×上)のうち、今見ている側。魚が向きを変えても、ゆっくり回り込む
   _fs.set(-_ff.z, 0, _ff.x);
   if (_fs.lengthSq() < 1e-4) _fs.copy(focus.side);
@@ -1210,6 +1229,8 @@ function bodyR(i3, i, dx, dy, dz) {   // 単位ベクトル(dx,dy,dz)の向き�
 if (Q.has('dbg')) window.__rrOverlap = () => { let n = 0, m = 0; for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) {
   const ex = P[i*3]-P[j*3], ey = P[i*3+1]-P[j*3+1], ez = P[i*3+2]-P[j*3+2]; const d = Math.hypot(ex, ey, ez); if (d > 1.4 || d < 1e-6) continue;
   const need = bodyR(i*3, i, ex/d, ey/d, ez/d) + bodyR(j*3, j, ex/d, ey/d, ez/d); if (d < need * 0.7) n++; else if (d < need) m++; } return [n, m, N]; };
+if (Q.has('dbg')) window.__rrFocusPrawn = () => startFocus({ kind: 'prawn', dur: 30 });
+if (Q.has('dbg')) window.__rrHunt = () => hunt ? { phase: hunt.phase, b: hunt.sq.a.brain.mode + '/' + hunt.sq.a.brain.phase, ok: hunt.ok, t: +hunt.t.toFixed(1) } : { none: true, prawn: !!prawn, vis: prawn && prawn.g.visible, wait: +huntWait.toFixed(1) };
 if (Q.has('dbg')) window.__rrShade = () => { let mn = 1, sum = 0, dark = 0; for (let i = 0; i < N; i++) { const v = shadeOf[i]; mn = Math.min(mn, v); sum += v; if (v < 0.6) dark++; } return [+mn.toFixed(3), +(sum / N).toFixed(3), dark, N]; };
 function separate() {
   SEP.fill(0); cellCnt.fill(0);
@@ -1335,9 +1356,153 @@ function squidHome(sq, t) {
   h.set(SQA.p[0] + dx * half * sq.side, SQA.p[1] + dy * half * sq.side, SQA.p[2] + 0.3 * Math.sin(t / 23 + sq.ph));
   sq.holder.worldToLocal(h);
 }
+// ---------- イカの狩り(2026/12/04 おっちゃん「エビ？を使いたいよね」→「イカの狩り」) ----------
+// 1分半〜2分半おきに、テナガエビ(7cm)が1匹、アオリイカの前を横切るように泳いでくる。イカは気づいて色が濃くなり、腕から近寄り、
+// 間をはかって触腕を一瞬で伸ばしてつかまえ、8本の腕で抱く(キットの「エギを抱く」動きの狙い先を、見えないエギごとエビに差し替えた)。
+// 4割の回は、狙いを定めた瞬間にエビが腹を曲げて後ろへ跳ね(キットの「跳ねる」)、触腕は空を切る。
+// エビはキットのまま、その場で泳ぐ動きをさせ、進む速さ(泳ぐと前、跳ねると後ろ)だけをもらって、外の箱(g)ごと動かす。
+// 潜っている間は、何も追いかけていなければカメラがそのイカについていく。テスト用: ?hunt=0(無し)、?hunt=秒(最初の狩りまでの秒)
+const HUNT_Q = Q.has('hunt') ? +Q.get('hunt') : -1;
+const HUNT_ON = HUNT_Q !== 0;
+const HUNT_NOTE = ['アオリイカの狩り', 'エビを見つけると色が濃くなり、腕から近寄って、触腕を一瞬で伸ばしてつかまえる。'];
+let prawn = null;   // { a: エビ, g: 動かす箱, leave: 立ち去るまでの秒 }
+// 7cmのままだとイカの横で数ピクセルにしか見えないので、2.2倍で描く(魚も実物より大きく描いているのと同じ)。泳ぐ速さも同じ倍率
+const PRAWN_S = 2.2;
+let hunt = null;    // { sq, t, phase: 'drift'|'hunt'|'eat'|'miss', ok, flee, fleeV, t2 }
+let huntWait = HUNT_Q > 0 ? HUNT_Q : rand(45, 75);
+const _hc = new THREE.Vector3(), _hv = new THREE.Vector3(), _hd = new THREE.Vector3();
+async function initPrawn() {
+  if (!HUNT_ON || !SQUID_ON || !squids.length) return;
+  try {
+    const a = await createShrimp('tenaga', { folder: '../assets/squid/', range: 0.004, floorY: 0 });
+    const g = new THREE.Group(); g.add(a.object); g.visible = false;
+    prawn = { a, g, leave: 0 };
+  } catch (err) { console.warn('prawn:', err); }
+}
+// キットの setMode は位置と向きを最初に戻すので、今の位置・向きのまま動きだけ切り替える。エギと糸は隠す
+function squidMode(sq, m) {
+  const b = sq.a.brain, r = sq.a.squid.root;
+  const p = r.position.clone(), v = b.vel.clone(), yaw = b.yaw, pitch = b.pitch, roll = b.roll;
+  sq.a.setMotion(m);
+  r.position.copy(p); b.vel.copy(v); b.yaw = yaw; b.pitch = pitch; b.roll = roll;
+  hideLure(sq);
+}
+function hideLure(sq) { const a = sq.a; if (a.egi && a.egi.obj) a.egi.obj.visible = false; if (a.line) a.line.visible = false; a.brain.egiShown = false; }
+function startHunt() {
+  if (!prawn || hunt || prawn.g.visible || !squids.length) return false;
+  // 潜っている間はカメラにいちばん近いイカ、ふだんはどれか
+  let sq = null, bd = 1e9;
+  for (const s of squids) {
+    if (s.a.brain.mode === 'escape') continue;
+    s.a.getCenter(_hc); const d = diveMode ? _hc.distanceTo(camera.position) : Math.random();
+    if (d < bd) { bd = d; sq = s; }
+  }
+  if (!sq) return false;
+  const b = sq.a.brain, r = sq.a.squid.root, g = prawn.g;
+  // エビは、イカの少し前・横から、イカの前を横切る向きに泳いでくる(イカの親の中の座標、m)
+  const f = b.forward(_hd.clone()); f.y = 0; if (f.lengthSq() < 1e-6) f.set(0, 0, 1); f.normalize();
+  const side = new THREE.Vector3(f.z, 0, -f.x);
+  if (g.parent !== sq.holder) sq.holder.add(g);
+  // 横切る向きは、群れの帯から離れていく方(帯に入ると魚にまぎれて見えなくなるので)
+  { const u = sq.u0 + 0.035 * Math.sin(simT / 47 + sq.ph); riverAt(u - Math.floor(u), SQA); }
+  const bandP = new THREE.Vector3(SQA.p[0], SQA.p[1], SQA.p[2]);
+  const endAt = (k) => sq.holder.localToWorld(r.position.clone().addScaledVector(f, 0.5).addScaledVector(side, -0.3 * k)).distanceTo(bandP);
+  const s = endAt(1) > endAt(-1) ? 1 : -1;
+  g.position.copy(r.position).addScaledVector(f, 0.5).addScaledVector(side, 0.3 * s); g.position.y += rand(0.0, 0.08);
+  const dir = side.clone().multiplyScalar(-s).addScaledVector(f, 0.3).normalize();
+  g.rotation.set(0, Math.atan2(-dir.z, dir.x), 0); g.scale.setScalar(PRAWN_S); g.visible = true;
+  prawn.leave = 0; prawn.a.body.heading = 0; prawn.a.setMotion('swim');
+  hunt = { sq, t: 0, phase: 'drift', ok: Q.has('huntok') ? Q.get('huntok') === '1' : Math.random() < 0.6, flee: 0, fleeV: 0, t2: 0 };
+  sq.show = 0;
+  if (diveMode && !focus) startFocus({ kind: 'squid', sq, dur: 14, hunt: true }, HUNT_NOTE);
+  return true;
+}
+function endHunt() {
+  if (!hunt) return;
+  const sq = hunt.sq;
+  if (sq.a.brain.mode === 'attack') squidMode(sq, 'hover');
+  sq.modeT = rand(8, 16);
+  if (prawn && prawn.g.visible && !prawn.leave) { prawn.leave = 3.5; prawn.a.setMotion('swim'); }
+  hunt = null;
+}
+// エビ: キットの動きはその場で(向き0・位置0に戻す)、進む分だけ箱ごと動かす。立ち去るときは最後に小さくして消す
+function updatePrawn(dt) {
+  const a = prawn.a, o = a.object, g = prawn.g;
+  a.body.heading = 0;
+  a.update(dt);
+  // イカがねらっている間は、ほとんどその場で脚をこぐ(進むのは3割)。跳ねるときはそのまま
+  const fwd = (a.body.curFwd || 0) * 0.001 * PRAWN_S * (hunt && hunt.phase !== 'drift' && !hunt.flee ? 0.3 : 1);
+  o.position.x = 0; o.position.z = 0; o.rotation.y = 0;
+  _hv.set(Math.cos(g.rotation.y), 0, -Math.sin(g.rotation.y));
+  g.position.addScaledVector(_hv, fwd * dt);
+  if (hunt && hunt.fleeV > 0.002) { g.position.addScaledVector(_hv, -hunt.fleeV * dt); hunt.fleeV *= Math.exp(-dt * 2.6); }
+  if (prawn.leave > 0) {
+    prawn.leave -= dt;
+    g.scale.setScalar(PRAWN_S * Math.max(0.001, Math.min(1, prawn.leave / 0.7)));
+    if (prawn.leave <= 0) { g.visible = false; prawn.leave = 0; if (focus && focus.kind === 'prawn') endFocus(); }
+  }
+}
+function huntBefore(dt) {
+  const h = hunt, sq = h.sq, b = sq.a.brain;
+  h.t += dt;
+  if (h.phase === 'drift') {
+    if (h.t > 2.4) { squidMode(sq, 'attack'); h.phase = 'hunt'; }
+    return;
+  }
+  if (h.phase === 'hunt') {
+    if (b.mode !== 'attack') { endHunt(); return; }   // 指が近くを通って逃げた など
+    // 逃げる回: 狙いを定めた瞬間、頭をイカへ向けて後ろへ跳ねる(イカから離れる向き)
+    if (!h.ok && !h.flee && b.phase === 'aim') {
+      const g = prawn.g, r = sq.a.squid.root.position;
+      g.rotation.y = Math.atan2(-(r.z - g.position.z), r.x - g.position.x);
+      prawn.a.setMotion('flip'); h.flee = 1; h.fleeV = 0.55;
+    }
+    // 見えないエギをエビの所へ置く。キットはイカが場面の原点にいる前提で、近寄る間(notice/approach/aim)はイカの親の中の座標、
+    // 触腕を伸ばす間(strike/grab)は場面の座標でエギを読むので、場面ごとに合わせる。跳ねて逃げたあとは、跳ねる前の場所のまま(空を切る)
+    if (!h.flee) { prawn.a.getCenter(_hc); (h.lastC || (h.lastC = new THREE.Vector3())).copy(_hc); }
+    if (h.lastC) {
+      const ep = sq.a.egi.obj.position;
+      if (b.phase === 'strike' || b.phase === 'grab') ep.copy(h.lastC);
+      else { ep.copy(h.lastC); sq.holder.worldToLocal(ep); }
+    }
+    if (b.phase === 'pull' || b.phase === 'hold') { h.phase = h.ok ? 'eat' : 'miss'; h.t2 = 0; }
+    if (h.t > 22) endHunt();   // 念のため
+    return;
+  }
+  h.t2 += dt;
+  if (h.phase === 'miss') {
+    if (h.t2 > 0.6 && prawn.a.motion === 'flip') prawn.a.setMotion('swim');
+    if (h.t2 > 1.4) endHunt();
+  } else if (h.phase === 'eat') {
+    if (h.t2 > 3.2 && !prawn.leave) prawn.leave = 0.8;   // 腕の中で小さくなって消える
+    if (h.t2 > 5.5) endHunt();
+  }
+}
+function huntAfter() {
+  const h = hunt; if (!h) return;
+  hideLure(h.sq);
+  // つかまえたあと: エビを触腕・腕の所(見えないエギの位置)へ運ぶ
+  // (キットはこの間、エギの位置を場面の座標で書くので、そのまま場面の座標として読む)
+  if (h.phase === 'eat' || (h.phase === 'hunt' && h.ok && h.sq.a.brain.phase === 'grab')) {
+    const holder = h.sq.holder;
+    _hd.copy(h.sq.a.egi.obj.position); holder.worldToLocal(_hd);
+    prawn.a.getCenter(_hc); holder.worldToLocal(_hc);
+    prawn.g.position.add(_hd.sub(_hc));
+  }
+}
+
 function updateSquids(dt, e, aspect, ptrOn) {
+  if (prawn) {
+    if (!hunt && !prawn.g.visible && (huntWait -= dt) <= 0) {
+      huntWait = rand(80, 150);
+      try { startHunt(); } catch (err) { console.warn('hunt:', err); hunt = null; prawn = null; return; }   // 狩りで何かあっても、魚とイカはそのまま
+    }
+    if (prawn.g.visible) updatePrawn(dt);
+  }
+  if (hunt) huntBefore(dt);
   for (const sq of squids) {
     const a = sq.a, b = a.brain;
+    const hunting = hunt && hunt.sq === sq && hunt.phase !== 'drift';
     squidHome(sq, simT);
     sq.cool -= dt;
     // 指が近くを通ったら逃げる
@@ -1350,13 +1515,13 @@ function updateSquids(dt, e, aspect, ptrOn) {
       }
     }
     // ふだん: その場で浮かぶ ↔ ゆっくり輪を描いて泳ぐ を、ときどき入れ替える
-    if (b.mode !== 'escape') {
+    if (b.mode !== 'escape' && !hunting) {
       sq.modeT -= dt;
       if (sq.modeT <= 0) { a.setMotion(b.mode === 'hover' && Math.random() < 0.45 ? 'forward' : 'hover'); sq.modeT = b.mode === 'forward' ? rand(10, 18) : rand(14, 30); }
     }
     // 体の色: ときどき雲が流れるような模様とちらつき(約6秒)
     sq.showT -= dt;
-    if (sq.showT <= 0 && b.mode !== 'escape') { sq.show = 6; sq.showT = rand(18, 40); }
+    if (sq.showT <= 0 && b.mode !== 'escape' && !hunting) { sq.show = 6; sq.showT = rand(18, 40); }
     b.update(dt);
     if (sq.show > 0) {
       sq.show -= dt;
@@ -1367,6 +1532,7 @@ function updateSquids(dt, e, aspect, ptrOn) {
     a.squid.update(dt);
     a.fx.update(dt);
   }
+  huntAfter();
 }
 
 function frame(now) {
