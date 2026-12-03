@@ -190,6 +190,7 @@ let N = 0;                      // 魚の数
 const species = [];             // {mesh, sw, count, used, len, hueFrac, role}
 let P, V, F, U, OFF;            // 位置・速度・向き・背中・指でずらした量 (Float32Array, 3*N)
 let slotOf, fishAt, keyOf, spOf, instOf, scaleOf, cycOf, freqOf, bendOf, prevU, hueOf, glintOf;
+let lenOf, SEP, cellIdx, cellOf;   // 見た目の長さ・ぶつからないための押し合い・近所を探す格子
 let NS = 0;                     // 帯の上の席の数(=N)
 let slotU, slotR, slotTh, slotW;// 席の位置(帯に沿う位置, 断面の半径, 角度, 回る速さ)
 let predator = null;            // クロマグロ
@@ -199,7 +200,7 @@ const TUNA_L = 3.4;             // クロマグロの見た目の長さ(群れ�
 const M = 720;                  // 川筋を等間隔に取る点の数
 const CP = new Float32Array(M*3), CT = new Float32Array(M*3), CN = new Float32Array(M*3), CB = new Float32Array(M*3);
 const RAW = 900, rawP = new Float32Array(RAW*3), rawL = new Float32Array(RAW);
-const RIVER0 = { amp: 0.7, top: 0.72, depth: 0.16, wob: 0.035, width: 0.165, twist: 0.0, ph1: 0, ph2: 1.7 };
+const RIVER0 = { amp: 0.7, top: 0.72, depth: 0.16, wob: 0.035, width: 0.18, twist: 0.0, ph1: 0, ph2: 1.7 };
 let river = { ...RIVER0 };
 let riverTo = { ...RIVER0 };
 function rawPoint(t, time, out) {
@@ -363,7 +364,7 @@ async function init() {
   P = new Float32Array(N*3); V = new Float32Array(N*3); F = new Float32Array(N*3); U = new Float32Array(N*3); OFF = new Float32Array(N*3);
   slotOf = new Int32Array(N); fishAt = new Int32Array(N); keyOf = new Float32Array(N); spOf = new Uint16Array(N); instOf = new Uint16Array(N);
   scaleOf = new Float32Array(N); cycOf = new Float32Array(N); freqOf = new Float32Array(N); bendOf = new Float32Array(N); prevU = new Float32Array(N);
-  hueOf = new Float32Array(N); glintOf = new Float32Array(N);
+  hueOf = new Float32Array(N); glintOf = new Float32Array(N); lenOf = new Float32Array(N); SEP = new Float32Array(N*3); cellIdx = new Int32Array(N); cellOf = new Int32Array(N);
   let fi = 0;
   const bandTotal = groups.filter(g => !g.plush).reduce((s, g) => s + g.count, 0);
   groups.forEach((g, si) => {
@@ -404,6 +405,7 @@ async function init() {
     for (let k = 0; k < g.count; k++, fi++) {
       spOf[fi] = si; instOf[fi] = k;
       scaleOf[fi] = baseL * rand(0.86, 1.14) / len;
+      lenOf[fi] = scaleOf[fi] * len;
       // 色の順番の鍵: 種の順位に少し幅を持たせ、となりの種と少し混ざる
       keyOf[fi] = g.rank + rand(-0.15, 1.15);
       hueOf[fi] = g.plush ? g.hueFrac * 0.83 : ((g.start + k + 0.5) / bandTotal) * 0.83;
@@ -471,7 +473,7 @@ function slotTarget(s, time, out) {
   const th = slotTh[s] + time * slotW[s];
   const r = slotR[s];
   const widthMul = river.width * hh * (W < H * 0.95 ? 1 : 1.3) * (0.85 + 0.3 * Math.sin(u * 9.0 + 1.3));
-  const a = Math.cos(th) * r * widthMul, b = Math.sin(th) * r * widthMul * 0.75;
+  const a = Math.cos(th) * r * widthMul, b = Math.sin(th) * r * widthMul * 1.0;
   out[0] = RA.p[0] + RA.n[0]*a + RA.b[0]*b;
   out[1] = RA.p[1] + RA.n[1]*a + RA.b[1]*b;
   out[2] = RA.p[2] + RA.n[2]*a + RA.b[2]*b;
@@ -657,6 +659,45 @@ function updateCamera(time, dt) {
 }
 function smooth01(x) { x = Math.min(Math.max(x, 0), 1); return x * x * (3 - 2 * x); }
 
+// ---------- 魚どうしが体を突き抜けないように ----------
+// 近い魚だけを格子で探し、重なっていたら離す。魚は細長いので、前後方向は半分の距離として測る(横に並ぶのは近くてよい)
+const HS = 4096, CELL = 0.6;
+const cellStart = new Int32Array(HS + 1), cellCnt = new Int32Array(HS);
+function cellHash(ix, iy, iz) { return ((ix * 73856093) ^ (iy * 19349663) ^ (iz * 83492791)) & (HS - 1); }
+function separate() {
+  SEP.fill(0); cellCnt.fill(0);
+  for (let i = 0; i < N; i++) {
+    const h = cellHash(Math.floor(P[i*3] / CELL), Math.floor(P[i*3+1] / CELL), Math.floor(P[i*3+2] / CELL));
+    cellOf[i] = h; cellCnt[h]++;
+  }
+  cellStart[0] = 0; for (let h = 0; h < HS; h++) cellStart[h+1] = cellStart[h] + cellCnt[h];
+  cellCnt.fill(0);
+  for (let i = 0; i < N; i++) { const h = cellOf[i]; cellIdx[cellStart[h] + cellCnt[h]++] = i; }
+  for (let i = 0; i < N; i++) {
+    const i3 = i * 3, x = P[i3], y = P[i3+1], z = P[i3+2];
+    const fx = F[i3], fy = F[i3+1], fz = F[i3+2];
+    const cx = Math.floor(x / CELL), cy = Math.floor(y / CELL), cz = Math.floor(z / CELL);
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
+      const h = cellHash(cx + dx, cy + dy, cz + dz);
+      for (let q = cellStart[h], qe = cellStart[h+1]; q < qe; q++) {
+        const j = cellIdx[q]; if (j <= i) continue;
+        const j3 = j * 3;
+        const ex = x - P[j3], ey = y - P[j3+1], ez = z - P[j3+2];
+        const d2 = ex*ex + ey*ey + ez*ez;
+        const thr = 0.29 * (lenOf[i] + lenOf[j]);
+        if (d2 > thr * thr * 4 || d2 < 1e-10) continue;
+        const along = ex*fx + ey*fy + ez*fz;
+        const deff2 = d2 - 0.75 * along * along;     // 前後方向は半分の距離に数える
+        if (deff2 >= thr * thr) continue;
+        const d = Math.sqrt(d2), deff = Math.sqrt(Math.max(deff2, 1e-8));
+        const k = Math.min((thr - deff) / thr, 0.6) * thr * 0.5 / d;
+        SEP[i3] += ex * k; SEP[i3+1] += ey * k; SEP[i3+2] += ez * k;
+        SEP[j3] -= ex * k; SEP[j3+1] -= ey * k; SEP[j3+2] -= ez * k;
+      }
+    }
+  }
+}
+
 // ---------- 1コマ ----------
 const vp = new THREE.Matrix4(), camR = new THREE.Vector3(), camUp = new THREE.Vector3(), camF = new THREE.Vector3();
 const mtx = new THREE.Matrix4();
@@ -717,6 +758,7 @@ function step(dt) {
   const decay = Math.exp(-dt * (ptrOn ? 0.5 : 0.85));
   const flowSp = riverLen / PERIOD * Math.abs(flowDir);
 
+  separate();
   let hiUsed = 0;
   for (const sp of species) { sp.lo.c = 0; if (sp.hi) sp.hi.c = 0; }
   for (let i = 0; i < N; i++) {
@@ -758,8 +800,9 @@ function step(dt) {
     }
     OFF[i3] *= decay; OFF[i3+1] *= decay; OFF[i3+2] *= decay;
     const gx = _tg[0] + OFF[i3], gy = _tg[1] + OFF[i3+1], gz = _tg[2] + OFF[i3+2];
-    // ばねで席へ(流れの速さは目標の動きに入っている)
-    let vx = V[i3], vy = V[i3+1], vz = V[i3+2];
+    // ばねで席へ(流れの速さは目標の動きに入っている)。重なっている魚どうしは押し合う
+    let vx = V[i3] + SEP[i3] * 9 * dt, vy = V[i3+1] + SEP[i3+1] * 9 * dt, vz = V[i3+2] + SEP[i3+2] * 9 * dt;
+    P[i3] += SEP[i3] * 0.22; P[i3+1] += SEP[i3+1] * 0.22; P[i3+2] += SEP[i3+2] * 0.22;
     vx += (K * (gx - P[i3]) - C * (vx - tx * flowSp)) * dt;
     vy += (K * (gy - P[i3+1]) - C * (vy - ty * flowSp)) * dt;
     vz += (K * (gz - P[i3+2]) - C * (vz - tz * flowSp)) * dt;
