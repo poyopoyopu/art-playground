@@ -10,7 +10,8 @@
      5分でひと巡りの見どころ(壁の時計の分で決まる。毎分0秒には帯を光の波が走る):
        分%5=0 静かな虹(正時だけは「ほどける」) / 1 クロマグロが帯を突っ切る / 2 ほどける → 隣どうしが色を比べて入れ替わり、虹が組み上がる /
        3 カメラが川に潜って群れと並んで泳ぐ / 4 逆流(群れが一斉に折り返し、虹が逆に流れる)
-     ボタン: ✦ 川筋を変える / ▶ 次の見どころを今見る / ↻ 元の川に戻す。
+     ボタン: ✦ 川筋を変える / ▶ 次の見どころを今見る / 🐟 潜りっぱなし(2026/12/03 おっちゃん「DIVEでずっとみていたいわね」。
+       150秒で川の中を下流へ進んで上流へ戻り、横・前・斜めへゆっくり回り込む。マグロは目の前を横切る。次に開いたときも覚えている。?dive=1/0) / ↻ 元の川に戻す。
      テスト用: ?ev=1〜4(読み込み後すぐにその見どころ)、?fast=1(見どころの間隔を20秒に)、?n=匹数、?dpr=。 -->
 <html lang="ja">
 <head>
@@ -472,7 +473,7 @@ function clockMinute() {
   if (FAST) { const s = Math.floor(Date.now() / 1000); return { abs: Math.floor(s / 20), m: Math.floor(s / 20), s: (s % 20) * 3 }; }
   return { abs: Math.floor(Date.now() / 60000), m: now.getMinutes(), s: now.getSeconds(), h: now.getHours() };
 }
-function typeForMinute(m) { const k = m % 5; if (k === 0) return m === 0 ? 2 : 0; return k; }
+function typeForMinute(m) { const k = m % 5; if (k === 0) return m === 0 ? 2 : 0; if (k === 3 && diveMode) return 0; return k; }
 
 function startEvent(type) {
   if (ev) endEvent();
@@ -507,7 +508,13 @@ function launchPredator(k) {
   const R = Math.hypot(hw, hh) * 1.25;
   const cy = rand(-0.3, 0.3) * hh, cx = rand(-0.2, 0.2) * hw;
   p.a.set(cx - dx * R, cy - dy * R, 0.6); p.b.set(cx + dx * R, cy + dy * R, 0.2);
-  p.p.copy(p.a); p.f.set(dx, dy, 0);
+  if (diveMode) {
+    // 潜っているときは、目の前を横切る(カメラと群れの間を抜ける)
+    const c = camLook.clone().lerp(camPos, 0.08);
+    const dir = new THREE.Vector3().copy(camR).multiplyScalar(Math.cos(ang)).addScaledVector(camUp, Math.sin(ang) * 0.5).normalize();
+    p.a.copy(c).addScaledVector(dir, -9); p.b.copy(c).addScaledVector(dir, 9);
+  }
+  p.p.copy(p.a); p.f.copy(p.b).sub(p.a).normalize();
 }
 function updateEvent(dt) {
   if (!ev) return;
@@ -549,13 +556,34 @@ function updateEvent(dt) {
 
 // ---------- カメラ ----------
 const camPos = new THREE.Vector3(0, 0, CAM_D), camLook = new THREE.Vector3();
+let diveMode = Q.get('dive') === '1' || (Q.get('dive') !== '0' && (() => { try { return localStorage.getItem('rr-dive') === '1'; } catch (e) { return false; } })());
+let diveW = diveMode ? 1 : 0, diveClock = 0, lookAhead = 0.05;
 const _cp = new THREE.Vector3(), _cl = new THREE.Vector3();
 function updateCamera(time, dt) {
   // ふだん: ほんの少し呼吸するように寄ったり引いたり
   const base = new THREE.Vector3(Math.sin(time * 0.05) * 0.35, Math.sin(time * 0.037) * 0.25, CAM_D * (1 - 0.03 * Math.sin(time * 0.07)));
   const look = new THREE.Vector3(Math.sin(time * 0.05) * 0.12, Math.sin(time * 0.037) * 0.08, 0);
   let w = 0;
-  if (ev && ev.type === 3) {
+  // 潜りっぱなし(🐟ボタン): 川の中を行ったり来たりしながら、群れと並んで泳ぎ続ける
+  diveW += ((diveMode ? 1 : 0) - diveW) * (1 - Math.exp(-dt * 0.45));
+  if (diveW > 0.002) {
+    diveClock += dt;
+    const T = diveClock;
+    // 150秒で下流へ進んで上流へ戻る(上流へ戻る間は、魚が正面からすれ違う)
+    const uc = 0.2 + 0.46 * (0.5 - 0.5 * Math.cos(2 * Math.PI * T / 150));
+    const goingDown = Math.sin(2 * Math.PI * T / 150) >= 0;
+    lookAhead += ((goingDown ? 0.05 : -0.05) - lookAhead) * (1 - Math.exp(-dt * 0.25));
+    riverAt(uc, RA);
+    // 横から・前から・斜めから、ゆっくり回り込む。距離も寄ったり引いたり
+    const phi = 1.05 * Math.sin(2 * Math.PI * T / 97) + 0.25 * Math.sin(2 * Math.PI * T / 31);
+    const off = river.width * hh * (1.55 + 0.55 * Math.sin(2 * Math.PI * T / 61));
+    const dn = Math.sin(phi), db = Math.cos(phi) * 0.95;
+    _cp.set(RA.p[0] + (RA.n[0] * dn + RA.b[0] * db) * off, RA.p[1] + (RA.n[1] * dn + RA.b[1] * db) * off, RA.p[2] + (RA.n[2] * dn + RA.b[2] * db) * off + 0.5);
+    riverAt(Math.min(Math.max(uc + lookAhead, 0.02), 0.98), RA);
+    _cl.set(RA.p[0], RA.p[1], RA.p[2]);
+    base.lerp(_cp, diveW); look.lerp(_cl, diveW);
+    w = diveW;
+  } else if (ev && ev.type === 3) {
     const T = ev.t, D = ev.dur;
     w = smooth01(T / 5) * (1 - smooth01((T - (D - 5)) / 5));
     // 群れと並んで泳ぐ(群れより少しゆっくり進み、魚に追い越されていく)
@@ -569,7 +597,7 @@ function updateCamera(time, dt) {
     // 少し後ろへ下げて、川の先が見えるように
     base.lerp(_cp, w); look.lerp(_cl, w);
   }
-  const k = 1 - Math.exp(-dt * (w > 0 ? 2.4 : 1.5));
+  const k = 1 - Math.exp(-dt * (w > 0 ? 2.0 : 1.5));
   camPos.lerp(base, k); camLook.lerp(look, k);
   camera.position.copy(camPos); camera.lookAt(camLook);
   scene.fog.density = 0.035 + 0.03 * w;
@@ -771,7 +799,7 @@ window.addEventListener('resize', () => { resize(); });
 const hintEl = document.getElementById('hint');
 let hintTimer = 0;
 function showHint() {
-  hintEl.innerHTML = 'なぞると、虹の帯が割れる<br>5分のあいだに、川の見どころがひと巡り';
+  hintEl.innerHTML = diveMode ? 'なぞると、群れが割れる<br>下の🐟で川の上へ戻る' : 'なぞると、虹の帯が割れる<br>下の🐟で川に潜りっぱなしになる';
   hintEl.classList.add('show');
   hintTimer = setTimeout(hideHint, 7000);
 }
@@ -798,11 +826,19 @@ if (window.APKit) APKit.init({
       for (let i = 0; i < NS; i++) { slotW[i] = rand(0.05, 0.2) * (Math.random() < 0.5 ? -1 : 1); }
       note('NEW RIVERBED');
     } },
-    { label: '▶', name: 'event', onClick: () => { startEvent(nextEvBtn); nextEvBtn = nextEvBtn % 4 + 1; } },   // 次の見どころを今見る
+    { label: '▶', name: 'event', onClick: () => { if (diveMode && nextEvBtn === 3) nextEvBtn = 4; startEvent(nextEvBtn); nextEvBtn = nextEvBtn % 4 + 1; } },   // 次の見どころを今見る
+    { label: '🐟', name: 'dive', onClick: (b) => {   // 潜りっぱなし(もう一度押すと川の上へ戻る)。次に開いたときも覚えている
+      diveMode = !diveMode;
+      if (diveMode && ev && ev.type === 3) endEvent();
+      try { localStorage.setItem('rr-dive', diveMode ? '1' : '0'); } catch (e) {}
+      const el = document.querySelector('.apk-btn[aria-label="dive"]'); if (el) el.classList.toggle('apk-on', diveMode);
+      note(diveMode ? 'DIVE' : 'SURFACE');
+    } },
     { label: '↻', name: 'reset', onClick: () => { endEvent(); riverTo = { ...RIVER0 }; flowDirTo = 1; sortFishIntoSlots(); note('RAINBOW RIVER'); } }
   ]
 });
 
+{ const el = document.querySelector('.apk-btn[aria-label="dive"]'); if (el) el.classList.toggle('apk-on', diveMode); }
 init().catch((err) => {
   console.error(err);
   lsEl.textContent = '読み込みに失敗しました。開き直してみてください';
