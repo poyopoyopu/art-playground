@@ -12,7 +12,9 @@
        3 カメラが川に潜って群れと並んで泳ぐ / 4 逆流(群れが一斉に折り返し、虹が逆に流れる)
      ボタン: ✦ 川筋を変える / ▶ 次の見どころを今見る / 🐟 潜りっぱなし(2026/12/03 おっちゃん「DIVEでずっとみていたいわね」。
        150秒で川の中を下流へ進んで上流へ戻り、横・前・斜めへゆっくり回り込む。マグロは目の前を横切る。潜っている間は「ほどける→並び直す」と「潜る」は出さない(見どころはマグロと逆流だけ)。次に開いたときも覚えている。?dive=1/0) / ↻ 元の川に戻す。
-     テスト用: ?ev=1〜4(読み込み後すぐにその見どころ)、?fast=1(見どころの間隔を20秒に)、?n=匹数、?dpr=。 -->
+     水の表現(2026/12/03 おっちゃん「Dに進んでくれ」): 魚の体に水面からの揺れる光の網目が映る(潜るほど強い)/遠い魚ほど赤→緑の順に色が抜けて深い青に沈む/
+       潜るほど背景が深い青になり、上からの光の筋がゆらゆら揺れる。丸いボケ玉は使わない。
+     テスト用: ?ev=1〜4(読み込み後すぐにその見どころ)、?fast=1(見どころの間隔を20秒に)、?n=匹数、?dpr=、?caust=揺れる光の倍率(0で消える)。 -->
 <html lang="ja">
 <head>
 <meta charset="utf-8">
@@ -64,6 +66,7 @@ import { MeshoptDecoder } from '../assets/vendor/meshopt/meshopt_decoder.module.
 const Q = new URLSearchParams(location.search);
 const FAST = Q.get('fast') === '1';
 const FORCE_EV = Q.has('ev') ? +Q.get('ev') : -1;
+const CAUST_MUL = Q.has('caust') ? +Q.get('caust') : 1;   // テスト用: 揺れる光の強さの倍率(0で消える)
 const MODEL_URL = '../assets/rainbow-river/fish.glb';
 
 // ---------- 画面 ----------
@@ -78,7 +81,9 @@ renderer.toneMappingExposure = 1.25;
 
 const scene = new THREE.Scene();
 const FOG = new THREE.Color(0x010305);
-scene.background = FOG.clone();
+// scene.background に色を入れると、three.js が毎回その色で塗りつぶして、先に描いた背景(光の筋)が消えていた。
+// 背景は bgScene の板だけで描く(2026/12/03 水の表現Dで気づいて直した)
+scene.background = null;
 scene.fog = new THREE.FogExp2(FOG, 0.035);
 const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 120);
 const CAM_D = 14.5;
@@ -94,22 +99,29 @@ scene.add(new THREE.HemisphereLight(0x8fb4c8, 0x080a0c, 0.5));
 // 背景: ほぼ黒の深い水。上からかすかな光の筋(斜めの帯。丸い光は入れない)
 const bgMat = new THREE.ShaderMaterial({
   depthWrite: false, fog: false,
-  uniforms: { uT: { value: 0 } },
+  uniforms: { uT: { value: 0 }, uD: { value: 0 } },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.9999, 1.0); }`,
-  fragmentShader: `varying vec2 vUv; uniform float uT;
+  // 潜っている度合い uD が大きいほど、深い青の水になり、光の筋がはっきり揺れる(水の表現D)
+  fragmentShader: `varying vec2 vUv; uniform float uT, uD;
     float h(float n){ return fract(sin(n*91.7)*43758.5); }
     void main(){
       vec2 p = vUv;
-      vec3 col = mix(vec3(0.0,0.004,0.008), vec3(0.008,0.03,0.045), smoothstep(0.0, 1.0, p.y)*smoothstep(1.25,0.2,abs(p.x-0.5)*2.0));
+      float g = smoothstep(0.0, 1.0, p.y)*smoothstep(1.25,0.2,abs(p.x-0.5)*2.0);
+      vec3 col = mix(vec3(0.0,0.004,0.008), vec3(0.008,0.03,0.045), g);
+      vec3 colD = mix(vec3(0.006,0.03,0.055), vec3(0.03,0.1,0.16), smoothstep(0.0, 1.0, p.y));
+      col = mix(col, colD, uD);
       float sh = 0.0;
       for (int i = 0; i < 5; i++) {
         float fi = float(i);
-        float x = p.x + (1.0-p.y)*0.32 + 0.05*sin(uT*0.05 + fi*2.1);
+        // 水面が揺れるので、筋の位置と明るさがゆらゆら動く
+        float x = p.x + (1.0-p.y)*0.32 + 0.05*sin(uT*0.05 + fi*2.1) + 0.012*sin(uT*0.9 + fi*3.1 + p.y*6.0) * (0.3 + 0.7*uD);
         float c = fract(0.17 + fi*0.231 + uT*0.004*(fi+1.0));
         float w = 0.025 + 0.03*h(fi);
-        sh += smoothstep(w, 0.0, abs(x - c*1.3)) * (0.5 + 0.5*sin(uT*0.11 + fi*1.7));
+        float fl = 0.5 + 0.5*sin(uT*0.11 + fi*1.7);
+        fl *= 0.75 + 0.25*sin(uT*1.3 + fi*2.3) * uD;
+        sh += smoothstep(w, 0.0, abs(x - c*1.3)) * fl;
       }
-      col += vec3(0.05,0.11,0.13) * sh * smoothstep(0.15, 1.0, p.y) * 0.22;
+      col += vec3(0.05,0.11,0.13) * sh * smoothstep(0.15, 1.0, p.y) * (0.22 + 0.5*uD);
       gl_FragColor = vec4(col, 1.0);
     }`
 });
@@ -127,6 +139,8 @@ attribute vec4 iSwim;   // x=泳ぎの周期の位相, y=振れ幅の倍率, z=�
 attribute float iHue;   // 虹の帯での色(0..1)
 varying vec3 vRim;
 varying float vGlint;
+varying vec3 vRrW;      // 世界での位置(水の光と、遠くほど青く沈む色に使う)
+varying vec3 vRrN;      // 世界での面の向き
 float rrH(float x){
   float s = clamp((uSnout - x) / uLen, 0.0, 1.0);
   float A = uEnv.x + uEnv.y*s + uEnv.z*s*s;
@@ -136,6 +150,39 @@ vec3 rrHsv(float h, float s, float v){ vec3 k = clamp(abs(mod(h*6.0+vec3(0.0,4.0
 `;
 // 潜っている度合い(0..1)。潜るほど虹の細工を弱めて、魚本来の色に戻す
 const UDIVE = { value: 0 };
+// 水の表現(D、2026/12/03 おっちゃん「Dに進んでくれ」)。全部の魚で共有する
+//  揺れる光: 水面で曲がった日の光が、魚の体に網目になって映り、ゆらゆら動く(上を向いた面ほど強い。丸い光は使わない)
+//  遠くほど青く沈む: 水は赤から先に光を吸うので、遠い魚ほど赤→緑の順に色が抜け、深い青に溶ける
+const UWATER = {
+  uWT: { value: 0 },                                   // 時間
+  uCaust: { value: 0.4 },                              // 揺れる光の強さ
+  uAbsNear: { value: 13 }, uAbsK: { value: 0.09 },     // ここより遠い分だけ色が沈む / 沈み方
+  uDeep: { value: new THREE.Vector3(0.0008, 0.003, 0.006) }   // 遠くの水の色(線形)
+};
+const FISH_FRAG_HEAD = `
+uniform float uWT, uCaust, uAbsNear, uAbsK;
+uniform vec3 uDeep;
+varying vec3 vRrW;
+varying vec3 vRrN;
+// 日の光の向き(sun と同じ)と、それに直角な2本の向き
+const vec3 RR_S = vec3(0.2696, 0.7704, 0.5778);
+const vec3 RR_E1 = vec3(-0.9439, 0.3304, 0.0);
+const vec3 RR_E2 = vec3(-0.1909, -0.5453, 0.8162);
+float rrCaust(vec3 w, float t){
+  vec2 p = vec2(dot(w, RR_E1), dot(w, RR_E2)) * 12.0;   // 網目1つが魚の4分の1くらい
+  // 光の向き(ほぼ上から)に沿って模様をうねらせ、魚の横腹で縦の筋が長く伸びすぎないようにする
+  float ws = dot(w, RR_S);
+  p += vec2(sin(ws*9.0 + t*0.5), cos(ws*7.5 - t*0.4)) * 0.9;
+  t += ws * 1.5;
+  vec2 q = p + 0.55 * vec2(sin(p.y*1.3 + t*0.7), sin(p.x*1.1 - t*0.6));
+  q += 0.28 * vec2(sin(q.y*2.3 - t*1.1), sin(q.x*2.1 + t*0.9));
+  float a = abs(sin(q.x*1.9 + t*0.3)), b = abs(sin(q.y*1.9 - t*0.25)), c = abs(sin((q.x+q.y)*1.35 + t*0.4));
+  float m = clamp(1.0 - a*b*c*6.0, 0.0, 1.0);
+  // 遠くて網目が画面の数ピクセルより細かくなる所はちらつくので、薄くする
+  float fw = length(fwidth(p));
+  return m*m*m * smoothstep(1.6, 0.5, fw);
+}
+`;
 function makeFishMaterial(srcMat, sw, isPlush) {
   const m = new THREE.MeshStandardMaterial({
     map: srcMat.map || null, color: 0xffffff, roughness: isPlush ? 0.9 : 0.42, metalness: isPlush ? 0.0 : 0.12,
@@ -146,7 +193,7 @@ function makeFishMaterial(srcMat, sw, isPlush) {
   m.userData.u = {
     uSnout: { value: sw.snout ?? 0.1 }, uLen: { value: sw.length ?? 0.2 }, uLam: { value: sw.lambda ?? 0.95 },
     uAmp: { value: (sw.amp ?? 0.7) * (isPlush ? 0.5 : 1) }, uEnv: { value: new THREE.Vector3(env[0], env[1], env[2]) },
-    uDive: UDIVE,
+    uDive: UDIVE, ...UWATER,
     uSat: { value: isPlush ? 1.0 : 1.3 }, uRimK: { value: 1.0 }, uRimSat: { value: 0.82 }, uTint: { value: isPlush ? 0.0 : 0.5 }
   };
   m.onBeforeCompile = (sh) => {
@@ -162,8 +209,15 @@ function makeFishMaterial(srcMat, sw, isPlush) {
         #endif
         vRim = rrHsv(iHue, uRimSat, 1.0);
         vGlint = iSwim.w;`)
-      .replace('#include <begin_vertex>', `vec3 transformed = vec3(position); transformed.z += rrH(position.x);`);
-    sh.fragmentShader = `uniform float uSat, uRimK, uTint, uDive;\nvarying vec3 vRim;\nvarying float vGlint;\n` + sh.fragmentShader
+      .replace('#include <begin_vertex>', `vec3 transformed = vec3(position); transformed.z += rrH(position.x);
+        #ifdef USE_INSTANCING
+          mat4 rrM = modelMatrix * instanceMatrix;
+        #else
+          mat4 rrM = modelMatrix;
+        #endif
+        vRrW = (rrM * vec4(transformed, 1.0)).xyz;
+        vRrN = mat3(rrM) * objectNormal;`);
+    sh.fragmentShader = `uniform float uSat, uRimK, uTint, uDive;\nvarying vec3 vRim;\nvarying float vGlint;\n` + FISH_FRAG_HEAD + sh.fragmentShader
       .replace('#include <map_fragment>', `#include <map_fragment>
         {
           // 銀色(彩度の低い)うろこほど、川の虹の色を映す
@@ -178,9 +232,20 @@ function makeFishMaterial(srcMat, sw, isPlush) {
           float rimF = 1.0 - abs(dot(normalize(normal), normalize(vViewPosition)));
           rimF = rimF*rimF*rimF;
           totalEmissiveRadiance += vRim * (0.05 + 0.85*rimF) * uRimK * (1.0 - 0.8*uDive) + vRim * vGlint * (0.25 + 0.9*rimF);
-        }`);
+          // 揺れる光: 日の光の側を向いた面ほど、網目の光が強く映る。浅い所(上)ほど少し強い
+          float rrUp = clamp(dot(normalize(vRrN), RR_S) * 0.85 + 0.15, 0.0, 1.0);
+          float rrDepth = 0.65 + 0.5 * smoothstep(-7.0, 7.0, vRrW.y);
+          totalEmissiveRadiance += diffuseColor.rgb * vec3(0.8, 1.0, 1.08) * rrCaust(vRrW, uWT) * rrUp * rrDepth * uCaust;
+        }`)
+      .replace('#include <opaque_fragment>', `{
+          // 遠くほど青く沈む: 赤→緑→青の順に吸われ、深い水の色が足される
+          float rrD = max(length(vRrW - cameraPosition) - uAbsNear, 0.0);
+          vec3 rrA = exp(-rrD * uAbsK * vec3(1.0, 0.42, 0.2));
+          outgoingLight = outgoingLight * rrA + uDeep * (1.0 - exp(-rrD * uAbsK * 0.55));
+        }
+        #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => 'rr-fish-2';
+  m.customProgramCacheKey = () => 'rr-fish-3';
   return m;
 }
 
@@ -658,8 +723,16 @@ function updateCamera(time, dt) {
   const k = 1 - Math.exp(-dt * (w > 0 ? 2.0 : 1.5));
   camPos.lerp(base, k); camLook.lerp(look, k);
   camera.position.copy(camPos); camera.lookAt(camLook);
-  scene.fog.density = 0.035 + 0.03 * w;
+  scene.fog.density = 0.035 + 0.015 * w;
   UDIVE.value = w;
+  // 水の表現(D): 潜るほど、遠くの魚が深い青に沈む。ふだんの眺めでも、奥の魚ほど少し青い
+  const camDist = camera.position.length();
+  UWATER.uAbsNear.value = (camDist - 1.5) * (1 - w) + 0.8 * w;
+  UWATER.uAbsK.value = 0.09 * (1 - w) + 0.11 * w;
+  UWATER.uDeep.value.set(0.0008 + 0.0006 * w, 0.003 + 0.0035 * w, 0.006 + 0.0065 * w);
+  UWATER.uCaust.value = (0.35 + 1.25 * w) * CAUST_MUL;
+  scene.fog.color.setRGB(0.004 + 0.016 * w, 0.012 + 0.058 * w, 0.02 + 0.095 * w, THREE.LinearSRGBColorSpace);
+  bgMat.uniforms.uD.value = w;
 }
 function smooth01(x) { x = Math.min(Math.max(x, 0), 1); return x * x * (3 - 2 * x); }
 
@@ -725,6 +798,7 @@ function frame(now) {
   if (SUB > 1) dt = 1 / 30;
   for (let k = 0; k < SUB; k++) step(dt);
   bgMat.uniforms.uT.value = simT;
+  UWATER.uWT.value = simT;
   renderer.autoClear = false;
   renderer.clear();
   renderer.render(bgScene, bgCam);
