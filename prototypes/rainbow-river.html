@@ -16,7 +16,9 @@
        潜るほど背景が深い青になり、上からの光の筋がゆらゆら揺れる。丸いボケ玉は使わない。
      ひれ(同日 おっちゃん「やはりヒレかな、ホウボウとかせっかくのヒレが勿体無いよね」): 胸びれは元データの付け根を軸に羽ばたきながら開いたり閉じたりし、ほかのひれは縁ほど旗のように波打つ(assets/rainbow-river/fins.bin)。
      群れの影(同日 おっちゃん「ただ上から被せてるだけでしょ？」→「普通で」): 上にいる魚(とクロマグロ)が日の光をさえぎり、群れの下側・内側の魚ほど暗くなり、揺れる光の網目も届かない。毎コマ全部の魚で数え直す。
-     テスト用: ?ev=1〜4(読み込み後すぐにその見どころ)、?fast=1(見どころの間隔を20秒に)、?n=匹数、?dpr=、?caust=揺れる光の倍率(0で消える)、?shade=0(群れの影を消す)、?fins=0(ひれを動かさない)、?dbg=1(__rrShade()で影の数字)。 -->
+     カメラ(同日 おっちゃん「正面からとか色々な角度から眺めたいな」→「両方」): 潜っている間は 横→正面(群れが向かってきて、目の前で割れる)→真上→後ろ斜め→下から を約26秒ずつ巡る。
+       ふだんの眺めも正面から左右に±24°ゆっくり回り込む。2本指で回す・つまんで寄る/引く(1本指の「割る」はそのまま)。離して8秒たつと、ゆっくり自動の眺めに戻る(触っている間と戻るまでは巡回を止める)。
+     テスト用: ?shot=0〜4(潜っている間のカメラをその角度に止める。0横 1正面 2真上 3後ろ斜め 4下から)、?ev=1〜4(読み込み後すぐにその見どころ)、?fast=1(見どころの間隔を20秒に)、?n=匹数、?dpr=、?caust=揺れる光の倍率(0で消える)、?shade=0(群れの影を消す)、?fins=0(ひれを動かさない)、?dbg=1(__rrShade()で影の数字)。 -->
 <html lang="ja">
 <head>
 <meta charset="utf-8">
@@ -636,14 +638,46 @@ function setPtr(e) {
   const nx = ((e.clientX - r.left) / r.width) * 2 - 1, ny = -(((e.clientY - r.top) / r.height) * 2 - 1);
   ptr.vx = nx - ptr.x; ptr.vy = ny - ptr.y; ptr.x = nx; ptr.y = ny;
 }
+// 1本指=なぞって帯を割る / 2本指=カメラを回す・ピンチで寄る(2026/12/03)。2本目が触れたら割るのをやめ、全部の指が離れるまで1本指に戻さない
+const pts = new Map();
+let orb = null, noSplit = false;
+function orbRef() {
+  const a = [...pts.values()];
+  return { x: (a[0].x + a[1].x) / 2, y: (a[0].y + a[1].y) / 2, d: Math.max(Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y), 20) };
+}
 canvas.addEventListener('pointerdown', (e) => {
   if (window.APKit && APKit.isUI && APKit.isUI(e.clientX, e.clientY)) return;
-  ptr.down = true; setPtr(e); ptr.vx = ptr.vy = 0; hideHint();
+  pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
   try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+  hideHint();
+  if (pts.size >= 2) { ptr.down = false; noSplit = true; man.on = true; orb = orbRef(); return; }
+  if (noSplit) return;
+  ptr.down = true; setPtr(e); ptr.vx = ptr.vy = 0;
 });
-canvas.addEventListener('pointermove', (e) => { if (ptr.down) setPtr(e); });
-const endPtr = () => { ptr.down = false; };
+canvas.addEventListener('pointermove', (e) => {
+  const q = pts.get(e.pointerId); if (!q) return;
+  q.x = e.clientX; q.y = e.clientY;
+  if (man.on && pts.size >= 2 && orb) {
+    const o = orbRef();
+    man.yaw -= (o.x - orb.x) / Math.max(W, 1) * 3.2;
+    man.pitch += (o.y - orb.y) / Math.max(H, 1) * 2.6;
+    man.pitch = Math.max(-1.6, Math.min(1.6, man.pitch));
+    man.zoom = Math.max(diveW > 0.5 ? 0.4 : 0.3, Math.min(2.2, man.zoom * orb.d / o.d));
+    orb = o;
+    return;
+  }
+  if (ptr.down) setPtr(e);
+});
+const endPtr = (e) => {
+  pts.delete(e.pointerId);
+  if (pts.size < 2 && man.on) { man.on = false; man.hold = MAN_HOLD; orb = null; }
+  if (pts.size === 0) { ptr.down = false; noSplit = false; }
+  else if (!noSplit) ptr.down = false;
+};
 canvas.addEventListener('pointerup', endPtr); canvas.addEventListener('pointercancel', endPtr); canvas.addEventListener('pointerleave', endPtr);
+// iPhoneのSafariで、2本指の操作が画面の拡大にならないように
+document.addEventListener('gesturestart', (e) => e.preventDefault());
+document.addEventListener('gesturechange', (e) => e.preventDefault());
 
 // ---------- 見どころ ----------
 let ev = null;               // {type, t, dur, ...}
@@ -749,30 +783,77 @@ function updateEvent(dt) {
 // ---------- カメラ ----------
 const camPos = new THREE.Vector3(0, 0, CAM_D), camLook = new THREE.Vector3();
 let diveMode = Q.get('dive') === '1' || (Q.get('dive') !== '0' && (() => { try { return localStorage.getItem('rr-dive') === '1'; } catch (e) { return false; } })());
-let diveW = diveMode ? 1 : 0, diveClock = 0, lookAhead = 0.05;
+let diveW = diveMode ? 1 : 0, diveClock = 0, lookAhead = 0.05, tourT = 0;
 const _cp = new THREE.Vector3(), _cl = new THREE.Vector3();
+// 潜っている間のカメラの巡回(2026/12/03 おっちゃん「正面からとか色々な角度から眺めたいな」→「両方」=自動で巡る+指で回す)
+// 横 → 正面(群れが向かってくる) → 真上 → 後ろ斜め → 下から、を1つ約26秒(19秒とどまり、7秒かけて次へ)。
+// 位置は「川のその場所」からのずらしで持ち、となりの角度へは、ずらしどうしを混ぜて移る(真上と下からは隣にしない=途中で群れの中を通らない)
+const SHOT_HOLD = 19, SHOT_MOVE = 7, SHOT_N = 5;
+const SHOT_FIX = Q.has('shot') ? +Q.get('shot') : -1;   // テスト用: ?shot=0〜4 でその角度に止める
+const SHOT_NAME = ['SIDE', 'HEAD-ON', 'ABOVE', 'BEHIND', 'BELOW'];
+const _so = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+function shotOffsets(s, uc, T, wd, outPos, outLook) {
+  riverAt(uc, RA);
+  const px = RA.p[0], py = RA.p[1], pz = RA.p[2];
+  if (s === 0) {          // 横: 群れの横に並ぶ(少し左右に揺れる)
+    const sw = Math.sin(2 * Math.PI * T / 23) * 0.45;
+    outPos.set(RA.n[0] * sw * wd, 0.35 * wd + RA.n[1] * sw * wd, 1.75 * wd);
+    riverAt(Math.min(Math.max(uc + lookAhead, 0.02), 0.98), RA);
+    outLook.set(RA.p[0] - px, RA.p[1] - py, RA.p[2] - pz);
+  } else if (s === 1) {   // 正面: 群れの少し先(川の上)に浮かび、向かってくる魚を見る。魚はカメラをよけて左右へ割れる
+    riverAt(Math.min(uc + 0.075, 0.98), RA);
+    outPos.set(RA.p[0] - px, RA.p[1] - py + 0.22 * wd, RA.p[2] - pz + 0.15 * wd);
+    outLook.set(0, 0, 0);
+  } else if (s === 2) {   // 真上: 背中を見下ろす
+    outPos.set(0, 2.05 * wd, 0.8 * wd);
+    outLook.set(0, 0, 0);
+  } else if (s === 3) {   // 後ろ斜め: 群れを追いかける
+    riverAt(Math.max(uc - 0.06, 0.02), RA);
+    outPos.set(RA.p[0] - px, RA.p[1] - py + 0.6 * wd, RA.p[2] - pz + 0.95 * wd);
+    riverAt(Math.min(uc + 0.035, 0.98), RA);
+    outLook.set(RA.p[0] - px, RA.p[1] - py, RA.p[2] - pz);
+  } else {                // 下から: 光の差す水面を背に、群れを見上げる
+    outPos.set(0, -1.65 * wd, 1.1 * wd);
+    outLook.set(0, 0.3 * wd, 0);
+  }
+}
+// 2本指で回す・ピンチで寄る(ふだんも潜っている間も)。離して8秒たつと、ゆっくり自動の眺めに戻る。触っている間と戻るまでは、巡回を止めて今の角度で見せる
+const man = { yaw: 0, pitch: 0, zoom: 1, on: false, hold: 0 };
+const MAN_HOLD = 8;
 function updateCamera(time, dt) {
-  // ふだん: ほんの少し呼吸するように寄ったり引いたり
+  const manualNow = man.on || man.hold > 0;
+  if (!manualNow) tourT += dt;
+  // ふだん: ほんの少し呼吸するように寄ったり引いたり。左右にもゆっくり回り込む(正面から±24°、上下は±8°)
   const base = new THREE.Vector3(Math.sin(time * 0.05) * 0.35, Math.sin(time * 0.037) * 0.25, CAM_D * (1 - 0.03 * Math.sin(time * 0.07)));
   const look = new THREE.Vector3(Math.sin(time * 0.05) * 0.12, Math.sin(time * 0.037) * 0.08, 0);
+  { const ay = 0.42 * Math.sin(2 * Math.PI * tourT / 95), ap = 0.14 * Math.sin(2 * Math.PI * tourT / 71 + 1.0);
+    const r = base.z; base.x += Math.sin(ay) * Math.cos(ap) * r; base.y += Math.sin(ap) * r; base.z = Math.cos(ay) * Math.cos(ap) * r; }
   let w = 0;
-  // 潜りっぱなし(🐟ボタン): 川の中を行ったり来たりしながら、群れと並んで泳ぎ続ける
+  // 潜りっぱなし(🐟ボタン): 川の中を行ったり来たりしながら、いろいろな角度から群れを見る
   diveW += ((diveMode ? 1 : 0) - diveW) * (1 - Math.exp(-dt * 0.45));
   if (diveW > 0.002) {
-    diveClock += dt;
+    if (!manualNow) diveClock += dt;
     const T = diveClock;
-    // 150秒で下流へ進んで上流へ戻る(上流へ戻る間は、魚が正面からすれ違う)
+    // 150秒で下流へ進んで上流へ戻る
     const uc = 0.2 + 0.46 * (0.5 - 0.5 * Math.cos(2 * Math.PI * T / 150));
     const goingDown = Math.sin(2 * Math.PI * T / 150) >= 0;
     lookAhead += ((goingDown ? 0.05 : -0.05) - lookAhead) * (1 - Math.exp(-dt * 0.25));
+    const wd = river.width * hh;
+    let sA, sB, mix;
+    if (SHOT_FIX >= 0) { sA = sB = SHOT_FIX % SHOT_N; mix = 0; }
+    else {
+      const per = SHOT_HOLD + SHOT_MOVE, k = Math.floor(T / per), f = T - k * per;
+      sA = k % SHOT_N; sB = (k + 1) % SHOT_N; mix = smooth01((f - SHOT_HOLD) / SHOT_MOVE);
+      if (f >= SHOT_HOLD && f - dt < SHOT_HOLD) note(SHOT_NAME[sB]);
+    }
+    shotOffsets(sA, uc, T, wd, _so[0], _so[1]);
+    if (mix > 0) { shotOffsets(sB, uc, T, wd, _so[2], _so[3]); _so[0].lerp(_so[2], mix); _so[1].lerp(_so[3], mix); }
+    // 混ぜたずらしが群れの芯に寄りすぎないように
+    const dmin = 0.95 * wd, d = _so[0].distanceTo(_so[1]);
+    if (d < dmin) { _so[0].sub(_so[1]).multiplyScalar(dmin / Math.max(d, 1e-4)).add(_so[1]); }
     riverAt(uc, RA);
-    // 横から・前から・斜めから、ゆっくり回り込む。距離も寄ったり引いたり
-    const phi = 1.05 * Math.sin(2 * Math.PI * T / 97) + 0.25 * Math.sin(2 * Math.PI * T / 31);
-    const off = river.width * hh * (1.55 + 0.55 * Math.sin(2 * Math.PI * T / 61));
-    const dn = Math.sin(phi), db = Math.cos(phi) * 0.95;
-    _cp.set(RA.p[0] + (RA.n[0] * dn + RA.b[0] * db) * off, RA.p[1] + (RA.n[1] * dn + RA.b[1] * db) * off, RA.p[2] + (RA.n[2] * dn + RA.b[2] * db) * off + 0.5);
-    riverAt(Math.min(Math.max(uc + lookAhead, 0.02), 0.98), RA);
-    _cl.set(RA.p[0], RA.p[1], RA.p[2]);
+    _cp.set(RA.p[0], RA.p[1], RA.p[2]).add(_so[0]);
+    _cl.set(RA.p[0], RA.p[1], RA.p[2]).add(_so[1]);
     base.lerp(_cp, diveW); look.lerp(_cl, diveW);
     w = diveW;
   } else if (ev && ev.type === 3) {
@@ -791,7 +872,20 @@ function updateCamera(time, dt) {
   }
   const k = 1 - Math.exp(-dt * (w > 0 ? 2.0 : 1.5));
   camPos.lerp(base, k); camLook.lerp(look, k);
-  camera.position.copy(camPos); camera.lookAt(camLook);
+  // 指で回した分を足す(見ている所を中心に、左右・上下に回り込み、寄ったり引いたり)
+  if (!man.on) {
+    if (man.hold > 0) man.hold -= dt;
+    else { const kb = 1 - Math.exp(-dt * 0.6); man.yaw += (0 - man.yaw) * kb; man.pitch += (0 - man.pitch) * kb; man.zoom += (1 - man.zoom) * kb; }
+  }
+  if (Math.abs(man.yaw) > 1e-4 || Math.abs(man.pitch) > 1e-4 || Math.abs(man.zoom - 1) > 1e-4) {
+    _cp.copy(camPos).sub(camLook);
+    const r = _cp.length() || 1;
+    const el = Math.asin(Math.max(-1, Math.min(1, _cp.y / r))), az = Math.atan2(_cp.x, _cp.z);
+    const el2 = Math.max(-1.35, Math.min(1.35, el + man.pitch)), az2 = az + man.yaw;
+    const r2 = Math.max(r * man.zoom, diveW > 0.5 ? 0.6 : 3.0);
+    camera.position.set(camLook.x + Math.sin(az2) * Math.cos(el2) * r2, camLook.y + Math.sin(el2) * r2, camLook.z + Math.cos(az2) * Math.cos(el2) * r2);
+  } else camera.position.copy(camPos);
+  camera.lookAt(camLook);
   scene.fog.density = 0.035 + 0.015 * w;
   UDIVE.value = w;
   // 水の表現(D): 潜るほど、遠くの魚が深い青に沈む。ふだんの眺めでも、奥の魚ほど少し青い
@@ -957,6 +1051,8 @@ function step(dt) {
   const vmax = scramble ? 5.5 : 4.0;
   const decay = Math.exp(-dt * (ptrOn ? 0.5 : 0.85));
   const flowSp = riverLen / PERIOD * Math.abs(flowDir);
+  const camAv = smooth01((diveW - 0.3) / 0.5), CAM_R = 0.8;
+  const ccx = camera.position.x, ccy = camera.position.y, ccz = camera.position.z;
 
   separate();
   if (SHADE_ON) castShadows(dt);
@@ -997,6 +1093,15 @@ function step(dt) {
       if (d < PRR) {
         const f = 1 - d / PRR; const push = f * f * 16 * dt / Math.max(d, 0.05);
         OFF[i3] += dx * push; OFF[i3+1] += dy * push; OFF[i3+2] += dz * push * 0.6;
+      }
+    }
+    // カメラ: 潜っている間は、魚がカメラ(のまわり0.8)をよけて泳ぐ。正面から見るとき、群れが目の前で左右に割れる
+    if (camAv > 0) {
+      const dx = P[i3] - ccx, dy = P[i3+1] - ccy, dz = P[i3+2] - ccz;
+      const d2 = dx*dx + dy*dy + dz*dz;
+      if (d2 < CAM_R * CAM_R) {
+        const d = Math.sqrt(d2), f = 1 - d / CAM_R; const push = camAv * f * f * 10 * dt / Math.max(d, 0.05);
+        OFF[i3] += dx * push; OFF[i3+1] += dy * push; OFF[i3+2] += dz * push;
       }
     }
     OFF[i3] *= decay; OFF[i3+1] *= decay; OFF[i3+2] *= decay;
@@ -1112,7 +1217,7 @@ window.addEventListener('resize', () => { resize(); });
 const hintEl = document.getElementById('hint');
 let hintTimer = 0;
 function showHint() {
-  hintEl.innerHTML = diveMode ? 'なぞると、群れが割れる<br>下の🐟で川の上へ戻る' : 'なぞると、虹の帯が割れる<br>下の🐟で川に潜りっぱなしになる';
+  hintEl.innerHTML = diveMode ? 'なぞると、群れが割れる<br>2本指で回す・つまんで寄る<br>下の🐟で川の上へ戻る' : 'なぞると、虹の帯が割れる<br>2本指で回す・つまんで寄る<br>下の🐟で川に潜りっぱなしになる';
   hintEl.classList.add('show');
   hintTimer = setTimeout(hideHint, 7000);
 }
