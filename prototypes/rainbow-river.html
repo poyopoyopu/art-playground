@@ -25,6 +25,8 @@
        魚の総数は800匹のまま(1種あたりが少し減る)。
      タップ(同日 おっちゃん「ダイブでタッチしたら魚の名前が出るのがいいな　10秒くらいそれにフォーカスして　簡単な説明付きで」): 潜っている間に魚を軽くタップすると、
        カメラが約10秒その魚の横についていき、和名とひとこと説明を出す(assets/rainbow-river/notes.js)。帯の91種・ぬいぐるみ・クロマグロ・アオリイカ。なぞる=割るはそのまま(潜っている間は、指が動くか0.26秒押すと割り始める)。
+     魚のリスト(同日 おっちゃん「魚リストから追跡も欲しいな」): 下の📖で、帯の91種(色の順)・クロマグロ・アオリイカ・ぬいぐるみの一覧を出す。選ぶと(川の上なら潜ってから)、
+       その種のうちカメラにいちばん近い1匹に寄って、タップと同じく約10秒ついていく。クロマグロは、いなければ呼んでから追いかける。
      テスト用: ?diveflow=倍率(潜っている間に何倍遅くするか、既定2.5)、?mouth=0(エラを止める)、?jaw=1(やめた口パクを戻す)、?sz=乗数(潜っている間の魚の大きさの差。既定0.45)、?squid=0(イカを出さない)、?sqn=イカの杯数、?shot=0〜4(潜っている間のカメラをその角度に止める。0横 1斜め前 2真上 3後ろ斜め 4下から)、?ev=1〜4(読み込み後すぐにその見どころ)、?fast=1(見どころの間隔を20秒に)、?n=匹数、?dpr=、?caust=揺れる光の倍率(0で消える)、?shade=0(群れの影を消す)、?fins=0(ひれを動かさない)、?dbg=1(__rrShade()で影の数字)。 -->
 <html lang="ja">
 <head>
@@ -62,6 +64,22 @@
   #tag .ln { margin:9px auto 9px; width:120px; height:1px; background:rgba(255,255,255,.14); overflow:hidden; }
   #tag .ln i { display:block; height:100%; width:100%; background:rgba(236,244,248,.7); transform-origin:left; }
   #tag .d { color:rgba(232,240,244,.84); font:13px/1.75 "Hiragino Sans",Arial,sans-serif; letter-spacing:.06em; }
+  /* 魚のリスト(📖、2026/12/04 おっちゃん「魚リストから追跡も欲しいな」)。下から出る板。選ぶと潜って、その魚についていく */
+  #flist { position:fixed; inset:0; z-index:70; background:rgba(0,0,0,.35); opacity:0; visibility:hidden; transition:opacity .35s, visibility 0s linear .35s; }
+  #flist.show { opacity:1; visibility:visible; transition:opacity .35s, visibility 0s; }
+  #flist .sheet { position:absolute; left:50%; bottom:0; transform:translateX(-50%) translateY(16px); width:min(100vw, 560px); max-height:72vh;
+    display:flex; flex-direction:column; background:rgba(5,12,17,.94); border-radius:16px 16px 0 0; border-top:1px solid rgba(255,255,255,.08);
+    -webkit-backdrop-filter:blur(10px); backdrop-filter:blur(10px); transition:transform .35s ease; padding-bottom:env(safe-area-inset-bottom); }
+  #flist.show .sheet { transform:translateX(-50%) translateY(0); }
+  #flist .hd { display:flex; align-items:center; padding:14px 10px 10px 18px; color:rgba(240,246,248,.92); font:15px/1.3 "Hiragino Mincho ProN","Yu Mincho",serif; letter-spacing:.2em; }
+  #flist .hd small { margin-left:10px; font:11px/1.3 "Hiragino Sans",Arial,sans-serif; letter-spacing:.06em; color:rgba(232,240,244,.5); }
+  #flist .hd button { margin-left:auto; width:40px; height:40px; border:none; background:transparent; color:rgba(240,246,248,.8); font-size:20px; }
+  #flist .bd { overflow-y:auto; -webkit-overflow-scrolling:touch; display:grid; grid-template-columns:1fr 1fr; gap:2px 6px; padding:0 10px 16px; touch-action:pan-y; }
+  #flist .it { display:flex; align-items:center; gap:10px; min-height:44px; padding:6px 8px; border:none; border-radius:8px; background:transparent; text-align:left;
+    color:rgba(236,242,246,.9); font:13px/1.35 "Hiragino Sans",Arial,sans-serif; letter-spacing:.03em; }
+  #flist .it:active { background:rgba(255,255,255,.1); }
+  #flist .it i { flex:none; width:10px; height:10px; border-radius:50%; }
+  #flist .sec { grid-column:1 / -1; margin:10px 8px 2px; color:rgba(232,240,244,.45); font:11px/1.4 "Hiragino Sans",Arial,sans-serif; letter-spacing:.2em; }
   /* 文字の色だけを透明にすると、黒い影(text-shadow)が消えずに残っていた(2026/12/03 おっちゃん「うっすら文字の残像があるね」)。opacityごと消す */
 </style>
 <script type="importmap">
@@ -77,6 +95,7 @@
 <div id="hint"></div>
 <div id="note"></div>
 <div id="tag"><div class="n" id="tagN"></div><div class="ln"><i id="tagL"></i></div><div class="d" id="tagD"></div></div>
+<div id="flist"><div class="sheet"><div class="hd">魚をえらぶ<small>選ぶと潜って、その魚についていく</small><button id="flistX" aria-label="閉じる">✕</button></div><div class="bd" id="flistB"></div></div></div>
 <script type="module">
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -624,7 +643,7 @@ async function init() {
       scene.add(him);
       hi = { mesh: him, iSwim: hs, iHue: hh_, iShade: hsh, c: 0, cap };
     }
-    const sp = { mesh: im, iSwim, iHue, lo, hi, sw, count: g.count, len, plush: !!g.plush, name: g.mesh.name };
+    const sp = { mesh: im, iSwim, iHue, lo, hi, sw, count: g.count, len, plush: !!g.plush, name: g.mesh.name, hue: g.ud.hue };
     species.push(sp);
     // 見た目の長さ: 実物の大きさの差を残す(マグロもネオンテトラも同じ川で泳げるように、差は縮めてある)。A=ふだんの眺め、B=潜っている間(SIZE_POW)
     // ぬいぐるみは、まわりの魚と同じくらいに(2026/12/03 「ぬいぐるみがデカすぎて目立つね」0.62→0.36。潜っている間は小さい魚に合わせて0.28)
@@ -986,6 +1005,62 @@ function startFocus(c) {
   tagEl.classList.add('show'); hideHint(); noteEl.classList.remove('show');
 }
 function endFocus() { if (!focus) return; focus = null; tagEl.classList.remove('show'); }
+
+// ---------- 魚のリストから選んで追いかける(2026/12/04 おっちゃん「魚リストから追跡も欲しいな」) ----------
+// 下の📖で、帯の魚(色の順)・クロマグロ・アオリイカ・ぬいぐるみの一覧を出す。選ぶと(川の上なら潜ってから)、
+// その種のうちカメラにいちばん近い1匹へ寄って、タップしたときと同じように約10秒ついていく。クロマグロは、いなければ呼んでから追いかける
+const flistEl = document.getElementById('flist'), flistB = document.getElementById('flistB');
+let pendingFocus = null;
+function chip(hue, plush) { return hue == null ? '#8a96a0' : `hsl(${Math.round(hue)},${plush ? 55 : 78}%,${plush ? 70 : 56}%)`; }
+function buildList() {
+  if (flistB.childElementCount || !species.length) return;
+  const add = (label, color, it) => {
+    const b = document.createElement('button'); b.className = 'it';
+    const i = document.createElement('i'); i.style.background = color; b.appendChild(i);
+    b.appendChild(document.createTextNode(label));
+    b.addEventListener('click', () => chooseFromList(it));
+    flistB.appendChild(b);
+  };
+  const sec = (t) => { const d = document.createElement('div'); d.className = 'sec'; d.textContent = t; flistB.appendChild(d); };
+  sec('虹の帯(色の順)');
+  species.forEach((sp, si) => { if (!sp.plush && sp.count > 0) add((noteFor(sp.name) || [sp.sw.name || sp.name])[0], chip(sp.hue), { kind: 'fish', si }); });
+  sec('ときどき・まぎれこみ');
+  if (predator) add(noteFor('kuromaguro')[0], '#5d7286', { kind: 'tuna' });
+  if (SQUID_ON) add(noteFor('aori')[0], '#d8c6ae', { kind: 'squid' });
+  species.forEach((sp, si) => { if (sp.plush) add((noteFor(sp.name) || [sp.name])[0], chip(sp.name.startsWith('plush_blue') ? 212 : 300, true), { kind: 'fish', si }); });
+}
+function openList() { buildList(); hideHint(); flistEl.classList.add('show'); }
+function closeList() { flistEl.classList.remove('show'); }
+document.getElementById('flistX').addEventListener('click', closeList);
+flistEl.addEventListener('click', (e) => { if (e.target === flistEl) closeList(); });
+function chooseFromList(it) {
+  closeList();
+  if (!diveMode) setDive(true);
+  pendingFocus = it;
+}
+// 潜りきったら(diveW>0.5)、選んだ種のうちカメラにいちばん近い1匹(前にいる方を優先)を追いかける
+function resolvePending() {
+  const it = pendingFocus; pendingFocus = null;
+  const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
+  if (it.kind === 'fish') {
+    let best = -1, bd = 1e9;
+    for (let i = 0; i < N; i++) {
+      if (spOf[i] !== it.si) continue;
+      const dx = P[i*3] - cx, dy = P[i*3+1] - cy, dz = P[i*3+2] - cz;
+      const d = Math.hypot(dx, dy, dz) * ((dx * camF.x + dy * camF.y + dz * camF.z) < 0 ? 1 : 2.5);   // camF はカメラの後ろ向き
+      if (d < bd) { bd = d; best = i; }
+    }
+    if (best >= 0) startFocus({ kind: 'fish', i: best });
+  } else if (it.kind === 'tuna') {
+    if (!predator) return;
+    if (!predator.active) startEvent(1);
+    if (predator.active) startFocus({ kind: 'tuna' });
+  } else if (squids.length) {
+    let best = squids[0], bd = 1e9;
+    for (const sq of squids) { sq.a.getCenter(_fc); const d = _fc.distanceTo(camera.position); if (d < bd) { bd = d; best = sq; } }
+    startFocus({ kind: 'squid', sq: best });
+  }
+}
 function focusLen() {
   if (!focus) return 0.3;
   if (focus.kind === 'fish') return scaleOf[focus.i] * species[spOf[focus.i]].len;
@@ -1316,6 +1391,7 @@ function step(dt) {
   camera.updateMatrixWorld();
   vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
   camera.matrixWorld.extractBasis(camR, camUp, camF);
+  if (pendingFocus && diveW > 0.5) resolvePending();
   const tanH = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
   const aspect = W / H;
   const e = vp.elements;
@@ -1519,7 +1595,7 @@ window.addEventListener('resize', () => { resize(); });
 const hintEl = document.getElementById('hint');
 let hintTimer = 0;
 function showHint() {
-  hintEl.innerHTML = diveMode ? '魚をタップすると、名前と説明<br>なぞると、群れが割れる<br>2本指で回す・つまんで寄る<br>下の🐟で川の上へ戻る' : 'なぞると、虹の帯が割れる<br>2本指で回す・つまんで寄る<br>下の🐟で川に潜りっぱなしになる';
+  hintEl.innerHTML = diveMode ? '魚をタップすると、名前と説明<br>なぞると、群れが割れる<br>2本指で回す・つまんで寄る<br>下の📖で魚を選んで追いかける・🐟で川の上へ' : 'なぞると、虹の帯が割れる<br>2本指で回す・つまんで寄る<br>下の🐟で潜りっぱなし・📖で魚を選んで追いかける';
   hintEl.classList.add('show');
   hintTimer = setTimeout(hideHint, 7000);
 }
@@ -1537,6 +1613,14 @@ keepAwake();
 
 // ---------- ボタン ----------
 let nextEvBtn = 1;
+function setDive(on) {
+  diveMode = on;
+  if (!diveMode) { endFocus(); pendingFocus = null; }
+  if (diveMode && ev && (ev.type === 3 || ev.type === 2)) endEvent();
+  try { localStorage.setItem('rr-dive', diveMode ? '1' : '0'); } catch (e) {}
+  const el = document.querySelector('.apk-btn[aria-label="dive"]'); if (el) el.classList.toggle('apk-on', diveMode);
+  note(diveMode ? 'DIVE' : 'SURFACE');
+}
 if (window.APKit) APKit.init({
   canvas, gifName: 'rainbow-river-loop', clockFormat: 'spec',
   dock: true, autoHide: true, fullscreenButton: false,
@@ -1547,14 +1631,8 @@ if (window.APKit) APKit.init({
       note('NEW RIVERBED');
     } },
     { label: '▶', name: 'event', onClick: () => { if (diveMode) { nextEvBtn = (nextEvBtn === 1) ? 4 : 1; startEvent(nextEvBtn === 4 ? 1 : 4); return; } startEvent(nextEvBtn); nextEvBtn = nextEvBtn % 4 + 1; } },   // 次の見どころを今見る
-    { label: '🐟', name: 'dive', onClick: (b) => {   // 潜りっぱなし(もう一度押すと川の上へ戻る)。次に開いたときも覚えている
-      diveMode = !diveMode;
-      if (!diveMode) endFocus();
-      if (diveMode && ev && (ev.type === 3 || ev.type === 2)) endEvent();
-      try { localStorage.setItem('rr-dive', diveMode ? '1' : '0'); } catch (e) {}
-      const el = document.querySelector('.apk-btn[aria-label="dive"]'); if (el) el.classList.toggle('apk-on', diveMode);
-      note(diveMode ? 'DIVE' : 'SURFACE');
-    } },
+    { label: '🐟', name: 'dive', onClick: () => setDive(!diveMode) },   // 潜りっぱなし(もう一度押すと川の上へ戻る)。次に開いたときも覚えている
+    { label: '📖', name: 'list', onClick: openList },                  // 魚のリストから選んで追いかける
     { label: '↻', name: 'reset', onClick: () => { endEvent(); riverTo = { ...RIVER0 }; flowDirTo = 1; sortFishIntoSlots(); note('RAINBOW RIVER'); } }
   ]
 });
