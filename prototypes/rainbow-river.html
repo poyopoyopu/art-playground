@@ -211,6 +211,7 @@ function makeFishMaterial(srcMat, sw, isPlush, fin) {
     uDive: UDIVE, ...UWATER,
     uPivP: { value: new THREE.Vector3(...((fin && fin.pp) || [0, 0, 0])) }, uPivN: { value: new THREE.Vector3(...((fin && fin.pn) || [0, 0, 0])) },
     uFlutA: { value: isPlush ? 0.0 : 0.05 },
+    uBodyV: { value: (srcMat.userData && srcMat.userData.bodyV) || 0.0 }, uBodyH: { value: 0.5 / ((m.map && m.map.image && m.map.image.height) || 320) },
     uSat: { value: isPlush ? 1.0 : 1.3 }, uRimK: { value: 1.0 }, uRimSat: { value: 0.82 }, uTint: { value: isPlush ? 0.0 : 0.5 }
   };
   m.onBeforeCompile = (sh) => {
@@ -264,8 +265,20 @@ function makeFishMaterial(srcMat, sw, isPlush, fin) {
         #endif
         vRrW = (rrM * vec4(transformed, 1.0)).xyz;
         vRrN = mat3(rrM) * objectNormal;`);
-    sh.fragmentShader = `uniform float uSat, uRimK, uTint, uDive;\nvarying vec3 vRim;\nvarying float vGlint;\n` + FISH_FRAG_HEAD + sh.fragmentShader
-      .replace('#include <map_fragment>', `#include <map_fragment>
+    sh.fragmentShader = `uniform float uSat, uRimK, uTint, uDive, uBodyV, uBodyH;\nvarying vec3 vRim;\nvarying float vGlint;\n` + FISH_FRAG_HEAD + sh.fragmentShader
+      .replace('#include <map_fragment>', `
+        #ifdef USE_MAP
+        {
+          // 体の模様の帯(画像の上の不透明な帯)の中を読む所は、いつも不透明に。合わせ目(お腹のふち)で縁の透明が混ざり、点線が出ていた
+          // (2026/12/03 おっちゃん「下はヒレの線？がきになるね」。ひれの島は帯より下にあるので変わらない。帯の位置は fish.glb の extras.bodyV)
+          vec2 rrUv = vMapUv;
+          bool rrBody = rrUv.y < uBodyV;
+          if (rrBody) rrUv.y = clamp(rrUv.y, uBodyH, uBodyV - uBodyH);
+          vec4 sampledDiffuseColor = texture2D( map, rrUv );
+          if (rrBody) sampledDiffuseColor.a = 1.0;
+          diffuseColor *= sampledDiffuseColor;
+        }
+        #endif
         {
           // 銀色(彩度の低い)うろこほど、川の虹の色を映す
           float lum = dot(diffuseColor.rgb, vec3(0.299,0.587,0.114));
@@ -294,7 +307,7 @@ function makeFishMaterial(srcMat, sw, isPlush, fin) {
         }
         #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => 'rr-fish-6';
+  m.customProgramCacheKey = () => 'rr-fish-7';
   return m;
 }
 
