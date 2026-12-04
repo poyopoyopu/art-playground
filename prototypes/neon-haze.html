@@ -11,8 +11,8 @@
      ・壁・床・天井のガラス板の中をパステルの煙が流れる(2026-12-05 おっちゃん「煙を中に入れ込んで」→「ガラスの枠の中」)。
        煙は立体(3Dノイズの体積)で、板の厚みの中だけにあり、回廊の通り道は透けたまま。ネオン管の光を受けて色づく
        (前の版=回廊の中に煙が湧く形は ?inside=1 で見られる。?slab=0 でガラスの中の煙を消す)
-     ・回廊の奥の真ん中にブラックホール(2026-12-05 おっちゃん「真ん中にブラックホールとかあると面白いかも」)。
-       近くを通る光は曲がって奥の回廊がまわりにゆがんで映り、内側は真っ黒。?bh=0 で消せる
+     ・回廊の奥の真ん中にブラックホール(2026-12-05 おっちゃん「真ん中にブラックホールとかあると面白いかも」→「美しくない」で作り直し)。
+       光の通り道を一歩ずつ曲げて追い、まわりに降着円盤。円盤の奥側は穴の上下に弧になって回り込み、こちらへ来る側が明るい。?bh=0 で消せる
      ・時計として: 毎分0秒、光の波が手前からブラックホールへ走り込み、消えていた管も一瞬灯る。
        ネオンの色は1時間で虹を一周する。煙の濃さも数分の周期で満ち引きする
      ・なぞると見回せる(離すと正面に戻る)。✦で管の並びと煙の流れを組み直す
@@ -244,6 +244,62 @@ vec3 shade(vec3 ro,vec3 rd,out float tFirst,float jt){
   }
   return col;
 }
+// ---- ブラックホールと降着円盤 ----
+const float BHD=4.6;            // カメラからの距離
+const float BRS=.085;           // 事象の地平線の半径
+const float BR=.5;              // 光が曲がる範囲(この外はまっすぐ)
+const float RIN=.2,ROUT=.48;   // 円盤の内側・外側
+const vec3 ND=normalize(vec3(0.,1.,-.21));   // 円盤の向き(少し上から見下ろす)
+vec3 diskCol(vec3 q,float rr,vec3 v,out float al){
+  vec3 eX=vec3(1.,0.,0.),eZ=normalize(cross(eX,ND));
+  float ang=atan(dot(q,eZ),dot(q,eX));
+  float om=.55*pow(rr/RIN,-1.5);
+  float sw=ang+uT*om;
+  float lr=log(rr/RIN);
+  float k=1.6;
+  float n=nz(vec3(cos(sw)*k,sin(sw)*k,lr*1.8+.2)*.5+vec3(uSeed*.01,0.,0.));
+  float n2=nz(vec3(cos(sw)*k*2.3,sin(sw)*k*2.3,lr*5.)*.5+.37);
+  float streak=smoothstep(.25,.85,n*.6+n2*.55);
+  float tR=clamp((rr-RIN)/(ROUT-RIN),0.,1.);
+  float I=pow(1.-tR,1.6)*smoothstep(0.,.06,tR)*smoothstep(1.,.85,tR)*(.35+1.3*streak);
+  vec3 hot=vec3(1.,.96,.9);
+  vec3 mid=neonCol(fract(.15+tR*.7));
+  vec3 outc=pastel(.05+tR*.3);
+  vec3 c=mix(hot,mix(mid,outc,smoothstep(.4,1.,tR)),smoothstep(.0,.22,tR));
+  // 回ってこっちへ来る側は明るく(ドップラー)
+  vec3 tang=normalize(cross(ND,q));
+  float dop=1.+.6*dot(tang,-normalize(v));
+  dop=max(dop,.25);
+  al=clamp(I*1.4,0.,.95);
+  return c*I*dop*dop*dop*4.;
+}
+bool bhTrace(vec3 ro,vec3 rd,vec3 bc,out vec3 col,out float T,out vec3 pOut,out vec3 dOut,out float rmin,out float tEnter){
+  col=vec3(0.);T=1.;pOut=ro;dOut=rd;rmin=1e3;tEnter=0.;
+  vec3 oc=ro-bc;float b=dot(oc,rd);float c=dot(oc,oc)-BR*BR;float disc=b*b-c;
+  if(disc<0.)return false;
+  float t0=-b-sqrt(disc);if(t0<0.)return false;
+  tEnter=t0;
+  vec3 p=oc+rd*t0,v=rd;
+  vec3 hc=cross(p,v);float h2=dot(hc,hc);
+  for(int i=0;i<110;i++){
+    float r=length(p);rmin=min(rmin,r);
+    if(r<BRS){T=0.;return true;}
+    float dt=clamp((r-BRS)*.12,.004,.03);
+    vec3 pp=p;
+    float taper=smoothstep(BR,BR*.55,r);
+    vec3 acc=-1.5*BRS*h2*p/pow(r,5.)*taper;
+    v+=acc*dt;p+=v*dt;
+    float y0=dot(pp,ND),y1=dot(p,ND);
+    if(y0*y1<0.){
+      float f=y0/(y0-y1);vec3 q=mix(pp,p,f);
+      float rr=length(q-ND*dot(q,ND));
+      if(rr>RIN*.8&&rr<ROUT){float al;vec3 e=diskCol(q,rr,v,al);col+=T*e*al;T*=1.-al;if(T<.02)return true;}
+    }
+    if(r>BR&&dot(p,v)>0.)break;
+  }
+  pOut=bc+p;dOut=normalize(v);
+  return true;
+}
 void main(){
   vec2 uv=(gl_FragCoord.xy-.5*uRes)/uRes.y;
   vec3 ro=vec3(sin(uT*.21)*.06*uBox.x,sin(uT*.17+1.)*.05-.08,uCamZ);
@@ -253,28 +309,17 @@ void main(){
   rd.xz=mat2(cy,sy,-sy,cy)*rd.xz;
   if(uDbg>0.){vec3 pp=vec3(uv.x*2.*uBox.y,uv.y*2.*uBox.y,uCamZ+3.);float tn;float dd=dens(pp,tn);float vv=uDbg<1.5?dd*4.:uDbg<2.5?gBig:uDbg<3.5?gMix:nz(vec3(uv*2.,.3));if(uDbg>1.5)vv=step(.5,fract(vv*10.))*.15+vv*.6;o=vec4(vec3(vv)*.2*uEnc,1.);return;}
   float jt0=h1(vec3(gl_FragCoord.xy,uFrame+.5));
-  // ブラックホール(回廊の奥の真ん中。近くを通る光は曲がり、内側は光が戻らない)
+  // ブラックホール(回廊の奥。光の通り道を一歩ずつ曲げて追う。まわりに降着円盤)
   float tF;vec3 surf;
-  vec3 bc=vec3(0.,-.02,uCamZ+9.);
-  float tc=dot(bc-ro,rd);
+  vec3 bc=vec3(0.,-.02,uCamZ+BHD);
+  vec3 cb;float Tb,rmin;vec3 po,dout;float tEnter;
   vec2 sd0=vec2(rd.x>=0.?1.:-1.,rd.y>=0.?1.:-1.);
   vec2 tw=(sd0*uBox-ro.xy)/vec2(abs(rd.x)<1e-5?sd0.x*1e-5:rd.x,abs(rd.y)<1e-5?sd0.y*1e-5:rd.y);
   float tWall=min(tw.x,tw.y);
-  float bimp=length(ro+rd*tc-bc);
-  const float RSH=.34;
-  if(uBH>0.&&tc>0.&&tWall>tc){
-    if(bimp<RSH){surf=vec3(0.);tF=1e3;}
-    else{
-      vec3 pc=ro+rd*tc;vec3 pd=normalize(bc-pc);
-      float edgeB=min(uBox.x,uBox.y);
-      float al=min(1.3,.32/bimp)*(1.-smoothstep(RSH+.05,edgeB*.98,bimp));
-      vec3 rd2=normalize(rd*cos(al)+pd*sin(al));
-      float t2;surf=shade(pc,rd2,t2,jt0);tF=tc+t2;
-      surf*=mix(.15,1.,smoothstep(RSH,RSH+.32,bimp));   // 穴に近い光ほど沈んでいく
-    }
-    // 縁で光がぎゅっと集まる
-    float rim=exp(-max(0.,bimp-RSH)/.025)*step(RSH,bimp);
-    surf+=neonCol(fract(uT*.02))*rim*.55+vec3(1.)*rim*.15;
+  if(uBH>0.&&bhTrace(ro,rd,bc,cb,Tb,po,dout,rmin,tEnter)&&tEnter<tWall){
+    vec3 behind=vec3(0.);
+    if(Tb>.01){float t2;behind=shade(po,dout,t2,jt0)*mix(.12,1.,pow(smoothstep(BRS*2.,BR*.99,rmin),1.3));}
+    surf=cb+Tb*behind;tF=1e3;
   }else surf=shade(ro,rd,tF,jt0);
   // 煙をレイマーチ(近いほど細かく)
   float tMax=min(tF,13.);
