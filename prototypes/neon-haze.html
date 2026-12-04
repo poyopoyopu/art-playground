@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>NEON HAZE — 煙が流れる、光るガラスの回廊</title>
+<!-- NEON HAZE — クロちゃん(Claude)作。2026-12-05
+     おっちゃんが見せた動画3本(パステルの煙/光る芯の塊/ネオン管のガラス回廊)から、
+     「Bの回廊にAの煙を流す、リアルで美しく」。
+     ・ガラスの回廊を奥へ進み続ける。ネオン管は床・壁・天井に映り込む(鏡の反射を3回まで計算)
+     ・回廊の中をパステルの煙が流れる。煙は立体(3Dノイズの体積)で、近くのネオン管の光を受けて色づく
+     ・時計として: 毎分0秒、奥から光の波が回廊を駆け抜け、消えていた管も一瞬灯る。
+       ネオンの色は1時間で虹を一周する。煙の濃さも数分の周期で満ち引きする
+     ・なぞると見回せる(離すと正面に戻る)。✦で管の並びと煙の流れを組み直す
+     確認用: ?fast=1 で光の波が10秒ごと・色の一周が2分。?rs=0.7 で描画解像度を固定
+     WebGL2・音なし・Wake Lock・録画用にpreserveDrawingBuffer -->
+<script src="../ap-kit.js"></script>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+canvas{display:block;width:100vw;height:100vh;height:100dvh;touch-action:none}
+#hint{position:fixed;left:50%;bottom:16%;transform:translateX(-50%);width:86%;max-width:420px;text-align:center;
+  color:rgba(235,240,255,.88);font:500 14px/1.7 -apple-system,"Hiragino Sans",sans-serif;letter-spacing:.04em;
+  text-shadow:0 0 12px rgba(0,0,0,.9);pointer-events:none;opacity:0;transition:opacity 1.2s}
+#hint.on{opacity:1}
+#err{position:fixed;inset:0;display:none;align-items:center;justify-content:center;color:#ccd;font:14px sans-serif;text-align:center;padding:24px}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="hint"></div>
+<div id="err">この端末では WebGL2 が使えないみたい。</div>
+<script>
+(function(){
+'use strict';
+const Q=new URLSearchParams(location.search), FAST=Q.get('fast')==='1', RS_FIX=parseFloat(Q.get('rs'))||0, SMK=Q.has('smoke')?parseFloat(Q.get('smoke')):1;
+const cv=document.getElementById('cv');
+const gl=cv.getContext('webgl2',{antialias:false,alpha:false,depth:false,preserveDrawingBuffer:true,powerPreference:'high-performance'});
+if(!gl){document.getElementById('err').style.display='flex';return;}
+const FLOATBUF=!!gl.getExtension('EXT_color_buffer_float');
+gl.getExtension('OES_texture_float_linear');
+
+// ---------- 3Dノイズのテクスチャ(64^3、継ぎ目なし) ----------
+function makeNoise(){
+  const N=64, a=new Float32Array(N*N*N);
+  let s=1234567;const rnd=()=>{s^=s<<13;s^=s>>>17;s^=s<<5;return (s>>>0)/4294967296;};
+  for(let i=0;i<a.length;i++)a[i]=rnd();
+  const tmp=new Float32Array(a.length), K=[1,4,6,4,1];
+  for(let pass=0;pass<2;pass++){
+    for(let ax=0;ax<3;ax++){
+      const st=ax===0?1:ax===1?N:N*N;
+      for(let z=0;z<N;z++)for(let y=0;y<N;y++)for(let x=0;x<N;x++){
+        const c=[x,y,z];let v=0;
+        for(let k=-2;k<=2;k++){const cc=c.slice();cc[ax]=(cc[ax]+k+N)%N;v+=K[k+2]*a[cc[0]+cc[1]*N+cc[2]*N*N];}
+        tmp[x+y*N+z*N*N]=v/16;
+      }
+      a.set(tmp);
+    }
+  }
+  let m=0;for(const v of a)m+=v;m/=a.length;let sd=0;for(const v of a)sd+=(v-m)*(v-m);sd=Math.sqrt(sd/a.length);
+  const u8=new Uint8Array(a.length);
+  for(let i=0;i<a.length;i++){const v=.5+(a[i]-m)/(sd*4.4);u8[i]=Math.max(0,Math.min(255,Math.round(v*255)));}
+  const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_3D,t);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
+  gl.texImage3D(gl.TEXTURE_3D,0,gl.R8,N,N,N,0,gl.RED,gl.UNSIGNED_BYTE,u8);
+  gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  for(const w of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T,gl.TEXTURE_WRAP_R])gl.texParameteri(gl.TEXTURE_3D,w,gl.REPEAT);
+  return t;
+}
+
+// ---------- シェーダー ----------
+const VS=`#version 300 es
+void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0.,1.);}`;
+
+const SCENE=`#version 300 es
+precision highp float;precision highp sampler3D;
+uniform vec2 uRes;uniform float uT;uniform float uCamZ;uniform vec2 uLook;uniform float uSeed;
+uniform float uHue;uniform float uPulseZ;uniform float uPulseA;uniform vec2 uBox;uniform float uEnc;
+uniform float uFrame;uniform float uSmoke;uniform float uSmokeK;uniform float uDbg;uniform sampler2D uPrev;uniform float uBlend;uniform sampler3D uNoise;
+out vec4 o;
+const float D=1.05;
+const float GAP=.07;
+float h1(vec3 p){p=fract(p*vec3(.1031,.1030,.0973));p+=dot(p,p.yxz+33.33);return fract((p.x+p.y)*p.z);}
+float nz(vec3 p){return texture(uNoise,p).r;}
+vec3 hueRot(vec3 c,float a){
+  const vec3 k=vec3(.57735);float cs=cos(a);
+  return c*cs+cross(k,c)*sin(a)+k*dot(k,c)*(1.-cs);
+}
+vec3 neonCol(float h){
+  float i=floor(h*4.);
+  vec3 c=i<1.?vec3(1.,.16,.52):i<2.?vec3(.12,.88,1.):i<3.?vec3(1.,.82,.12):vec3(.48,1.,.16);
+  return max(hueRot(c,uHue),0.);
+}
+// 管の点灯(sid: 0右 1左 2天井 3床)
+float tube(float k,float sid,out vec3 c){
+  float h=h1(vec3(k,sid,uSeed));
+  float z=k*D;
+  float w=uPulseA*exp(-pow((z-uPulseZ)/2.2,2.));
+  float on=step(.3,h);
+  c=neonCol(fract(h*7.13+uSeed*.37));
+  // まれにまたたく管
+  float fl=h1(vec3(k,sid,uSeed+9.));
+  if(fl>.96){float f=h1(vec3(k,sid,floor(uT*9.)));on*=f>.3?1.:.15;}
+  if(on<.5){c=vec3(.85,.9,1.);return w*.9;}
+  return 1.+w*5.;
+}
+// 壁の点pから一番近い管の中心線までの距離の二乗
+vec3 lightAt(vec3 p){
+  vec3 L=vec3(0.);
+  float k0=floor(p.z/D+.5);
+  float k1=k0+(p.z>k0*D?1.:-1.);
+  for(int j=0;j<2;j++){
+    float k=j==0?k0:k1;float z=k*D;
+    for(int s=0;s<4;s++){
+      vec3 c;float I=tube(k,float(s),c);
+      if(I<=0.01)continue;
+      vec3 q;
+      if(s==0)q=vec3(uBox.x,clamp(p.y,-uBox.y+GAP,uBox.y-GAP),z);
+      else if(s==1)q=vec3(-uBox.x,clamp(p.y,-uBox.y+GAP,uBox.y-GAP),z);
+      else if(s==2)q=vec3(clamp(p.x,-uBox.x+GAP,uBox.x-GAP),uBox.y,z);
+      else q=vec3(clamp(p.x,-uBox.x+GAP,uBox.x-GAP),-uBox.y,z);
+      vec3 d=p-q;L+=c*I/(.06+dot(d,d)*9.);
+    }
+  }
+  return L*.06;
+}
+vec3 wallEmit(vec3 p,float sid,float u,float L,float dist){
+  float k=floor(p.z/D+.5);float dz=p.z-k*D;
+  vec3 c;float I=tube(k,sid,c);
+  float pix=max(.013,dist*1.6/uRes.y);
+  float along=smoothstep(L-GAP+.004,L-GAP-.02,abs(u));
+  float core=exp(-dz*dz/(pix*pix))*(.013/pix);
+  float halo=exp(-abs(dz)/.09)*.26+exp(-abs(dz)/.5)*.03;
+  vec3 e=c*I*(core*2.2*along+halo*mix(.35,1.,along));
+  e+=vec3(1.)*I*core*along*.9;           // 白く焼けた芯
+  // 管の両端の金具
+  float cap=exp(-pow((abs(u)-(L-GAP))/.012,2.))*exp(-dz*dz/.0016)*step(.02,I);
+  e+=vec3(.5)*cap;
+  // ガラスの角の稜線
+  float edge=exp(-pow((L-abs(u))/max(.004,pix*.5),2.));
+  e+=vec3(.55,.65,.7)*edge*.16;
+  // ガラス板の継ぎ目(管と管のあいだ)
+  float dz2=abs(fract(p.z/D)-.5)*D;
+  e+=vec3(.45,.55,.6)*exp(-dz2*dz2/(pix*pix*.4))*.05;
+  return e;
+}
+vec3 shade(vec3 ro,vec3 rd,out float tFirst){
+  vec3 col=vec3(0.),thr=vec3(1.);float dist=0.;tFirst=1e3;
+  for(int b=0;b<3;b++){
+    if(b==2&&thr.g<.12)break;
+    vec2 sd=vec2(rd.x>=0.?1.:-1.,rd.y>=0.?1.:-1.);
+    vec2 rdd=vec2(abs(rd.x)<1e-5?sd.x*1e-5:rd.x,abs(rd.y)<1e-5?sd.y*1e-5:rd.y);
+    vec2 tt=(sd*uBox-ro.xy)/rdd;
+    float t;bool ax=tt.x<tt.y;t=ax?tt.x:tt.y;
+    vec3 p=ro+rd*t;dist+=t;if(b==0)tFirst=t;
+    float sid,u,L;vec3 n;
+    if(ax){sid=sd.x>0.?0.:1.;u=p.y;L=uBox.y;n=vec3(-sd.x,0.,0.);}
+    else{sid=sd.y>0.?2.:3.;u=p.x;L=uBox.x;n=vec3(0.,-sd.y,0.);}
+    float fog=exp(-dist*.05);
+    vec3 e=wallEmit(p,sid,u,L,dist);
+    float smudge=nz(p*.35+vec3(sid*.3));
+    vec3 alb=vec3(.035,.045,.05)*(.7+.6*smudge);
+    col+=thr*(e+alb*lightAt(p)*1.3)*fog;
+    float F=(sid==3.)?.46:.3;
+    F*=.85+.3*smudge;
+    thr*=F*vec3(.92,.97,1.);
+    // ガラスのわずかなゆがみで反射をにじませる
+    vec3 jit=(vec3(nz(p*.08),nz(p*.08+.33),nz(p*.08+.66))-.5)*.004;
+    rd=normalize(reflect(rd,n)+jit);ro=p+n*.002;
+  }
+  return col;
+}
+// 煙の濃さ
+vec3 flow(){return vec3(0.,-uT*.16,-uT*.22);}
+float gBig,gMix,gShade;
+float loF(vec3 qw){return nz(qw*.085)*.62+nz(qw*.19+.31)*.38;}
+float dens(vec3 p,out float tintN){
+  vec3 q=p+flow();
+  vec3 w=vec3(nz(q*.05+.11),nz(q*.05+.47),nz(q*.05+.83))-.5;
+  vec3 qw=q+w*5.;
+  float big=nz(vec3(p.x*.05,p.y*.07,p.z*.05)+vec3(0.,-uT*.01,-uT*.014)+uSeed*.013);
+  tintN=nz(vec3(p.x*.09,p.y*.12,p.z*.06)+vec3(.5,-uT*.006,uSeed*.02));
+  float m=smoothstep(.40-uSmoke*.05,.56,big);
+  float hy=p.y/uBox.y;
+  float rise=smoothstep(.6,.78,nz(vec3(p.x*.12,0.,p.z*.08)+vec3(.2,0.,-uT*.01)));
+  float hp=mix(1.,0.,smoothstep(-.9,mix(-.15,.9,rise),hy));
+  vec2 bb=abs(p.xy)/uBox;hp*=smoothstep(1.,.8,max(bb.x,bb.y));
+  float lo=loF(qw);
+  float base=smoothstep(.47,.6,lo)*m*hp;
+  if(base<.001){gShade=1.;return 0.;}
+  float det=nz(qw*.62+.7)*.6+nz(qw*1.35+.2)*.4;
+  float v=clamp(base-(1.-det)*.6,0.,1.)*1.7;
+  // 上が空いている所ほど明るい(もくもくの陰影)
+  float lo2=loF(qw+vec3(0.,.3,0.));
+  gShade=mix(1.3,.6,smoothstep(.45,.65,lo2));
+  gBig=big;gMix=lo;
+  return v*(.75+uSmoke*.5);
+}
+vec3 pastel(float t){
+  vec3 a=vec3(1.,.56,.66),b2=vec3(.58,.72,1.),c=vec3(.55,1.,.8),d=vec3(1.,.82,.62);
+  t=fract(t*2.4);
+  return t<.25?mix(a,b2,t*4.):t<.5?mix(b2,c,(t-.25)*4.):t<.75?mix(c,d,(t-.5)*4.):mix(d,a,(t-.75)*4.);
+}
+void main(){
+  vec2 uv=(gl_FragCoord.xy-.5*uRes)/uRes.y;
+  vec3 ro=vec3(sin(uT*.21)*.06*uBox.x,sin(uT*.17+1.)*.05-.08,uCamZ);
+  vec3 rd=normalize(vec3(uv*1.05,1.));
+  float cy=cos(uLook.x),sy=sin(uLook.x),cp=cos(uLook.y),sp=sin(uLook.y);
+  rd.yz=mat2(cp,sp,-sp,cp)*rd.yz;
+  rd.xz=mat2(cy,sy,-sy,cy)*rd.xz;
+  if(uDbg>0.){vec3 pp=vec3(uv.x*2.*uBox.y,uv.y*2.*uBox.y,uCamZ+3.);float tn;float dd=dens(pp,tn);float vv=uDbg<1.5?dd*4.:uDbg<2.5?gBig:uDbg<3.5?gMix:nz(vec3(uv*2.,.3));if(uDbg>1.5)vv=step(.5,fract(vv*10.))*.15+vv*.6;o=vec4(vec3(vv)*.2*uEnc,1.);return;}
+  float tF;vec3 surf=shade(ro,rd,tF);
+  // 煙をレイマーチ(近いほど細かく)
+  float tMax=min(tF,13.);
+  const int N=44;
+  float jt=h1(vec3(gl_FragCoord.xy,uFrame));
+  vec3 S=vec3(0.);float T=1.;float tPrev=0.;
+  for(int i=0;i<N;i++){
+    float f=(float(i)+jt)/float(N);
+    float t=tMax*f*f*.65+tMax*f*.35;
+    float dt=t-tPrev;tPrev=t;
+    vec3 p=ro+rd*t;
+    float tn;float d=dens(p,tn)*smoothstep(.3,1.5,t);
+    if(d>.003){
+      vec3 Lc=lightAt(p);
+      vec3 tint=pastel(tn+uSeed*.1);
+      vec3 c=tint*(.2+Lc*.9)+Lc*.1;
+      c*=gShade;
+      float a=1.-exp(-d*dt*6.*uSmokeK);
+      S+=T*a*c*exp(-t*.09);
+      T*=1.-a;
+      if(T<.03)break;
+    }
+  }
+  // 回廊の空気の霞
+  vec3 haze=vec3(.018,.024,.028)*(1.-exp(-tF*.08));
+  vec3 col=S+T*(surf+haze);
+  vec3 prev=texture(uPrev,gl_FragCoord.xy/uRes).rgb;
+  o=vec4(mix(col*uEnc,prev,uBlend),1.);
+}`;
+
+const DOWN=`#version 300 es
+precision highp float;uniform sampler2D uTex;uniform vec2 uOut;uniform vec2 uSrcTexel;uniform float uDec;uniform float uEnc;out vec4 o;
+void main(){
+  vec2 uv=gl_FragCoord.xy/uOut;vec2 d=uSrcTexel;
+  vec3 c=texture(uTex,uv+vec2(-d.x,-d.y)).rgb+texture(uTex,uv+vec2(d.x,-d.y)).rgb+texture(uTex,uv+vec2(-d.x,d.y)).rgb+texture(uTex,uv+vec2(d.x,d.y)).rgb;
+  o=vec4(c*.25*uDec*uEnc,1.);
+}`;
+
+const BLUR=`#version 300 es
+precision highp float;uniform sampler2D uTex;uniform vec2 uDir;uniform vec2 uSize;out vec4 o;
+void main(){
+  vec2 uv=gl_FragCoord.xy/uSize;
+  vec3 c=texture(uTex,uv).rgb*.227;
+  c+=(texture(uTex,uv+uDir*1.385).rgb+texture(uTex,uv-uDir*1.385).rgb)*.316;
+  c+=(texture(uTex,uv+uDir*3.231).rgb+texture(uTex,uv-uDir*3.231).rgb)*.070;
+  o=vec4(c,1.);
+}`;
+
+const COMP=`#version 300 es
+precision highp float;uniform sampler2D uScene,uB1,uB2,uB3;uniform vec2 uRes;uniform float uDec;uniform float uT;out vec4 o;
+vec3 aces(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
+void main(){
+  vec2 uv=gl_FragCoord.xy/uRes;
+  vec3 c=texture(uScene,uv).rgb*uDec;
+  vec3 b=texture(uB1,uv).rgb*.45+texture(uB2,uv).rgb*.55+texture(uB3,uv).rgb*.75;
+  c+=b*uDec*.75;
+  c=aces(c*1.25);
+  vec2 q=uv-.5;c*=1.-dot(q,q)*.55;
+  c=pow(c,vec3(1./2.2));
+  float g=fract(sin(dot(gl_FragCoord.xy+fract(uT)*91.,vec2(12.9898,78.233)))*43758.5453);
+  c+=(g-.5)/255.*2.;
+  o=vec4(c,1.);
+}`;
+
+function sh(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)){console.error(gl.getShaderInfoLog(s));throw new Error(gl.getShaderInfoLog(s));}return s;}
+function prog(fs){const p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,VS));gl.attachShader(p,sh(gl.FRAGMENT_SHADER,fs));gl.linkProgram(p);
+  if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));
+  const u={};const n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);for(let i=0;i<n;i++){const a=gl.getActiveUniform(p,i);u[a.name]=gl.getUniformLocation(p,a.name);}
+  return {p,u};}
+let P;
+try{P={scene:prog(SCENE),down:prog(DOWN),blur:prog(BLUR),comp:prog(COMP)};}
+catch(e){document.getElementById('err').textContent='シェーダーの準備に失敗したみたい。';document.getElementById('err').style.display='flex';return;}
+const noiseTex=makeNoise();
+gl.bindVertexArray(gl.createVertexArray());
+
+// 描画先
+const ENC=FLOATBUF?1:.25, DEC=1/ENC;
+function rt(w,h){const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
+  if(FLOATBUF)gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,w,h,0,gl.RGBA,gl.HALF_FLOAT,null);
+  else gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  const f=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,f);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);
+  return {t,f,w,h};}
+let W=0,H=0,RS=RS_FIX||.55,targets=null,fresh=true,cur=0;
+const DPR=Math.min(window.devicePixelRatio||1,2);
+function alloc(){
+  W=Math.max(2,Math.round(innerWidth*DPR));H=Math.max(2,Math.round(innerHeight*DPR));
+  cv.width=W;cv.height=H;
+  if(targets)for(const k in targets)for(const r of targets[k]){gl.deleteTexture(r.t);gl.deleteFramebuffer(r.f);}
+  const sw=Math.max(2,Math.round(W*RS)),shh=Math.max(2,Math.round(H*RS));
+  const lv=[];let w=sw,h=shh;
+  for(let i=0;i<3;i++){w=Math.max(2,w>>1);h=Math.max(2,h>>1);lv.push([rt(w,h),rt(w,h)]);}
+  targets={scene:[rt(sw,shh),rt(sw,shh)],l1:lv[0],l2:lv[1],l3:lv[2]};fresh=true;
+}
+alloc();
+let rsTimer=0;
+addEventListener('resize',()=>{clearTimeout(rsTimer);rsTimer=setTimeout(alloc,150);});
+
+// ---------- 状態 ----------
+let seed=Math.random()*100;
+let look=[0,0],lookT=[0,0],drag=null,lastTouch=-1e9;
+const SPEED=.55;
+const t0=performance.now();
+function vNow(){ // 時計の時刻(秒)
+  const d=new Date();return d.getHours()*3600+d.getMinutes()*60+d.getSeconds()+d.getMilliseconds()/1000;}
+function pulseState(camZ){
+  const v=vNow(),per=FAST?10:60,s=v%per,dur=4.2;
+  if(s>dur)return [0,-999];
+  const k=s/dur;
+  const z=camZ+24-k*27;
+  const a=Math.sin(Math.PI*Math.min(1,k*1.15))*1;
+  return [a,z];
+}
+function hueNow(){const v=vNow(),per=FAST?120:3600;return (v%per)/per*Math.PI*2;}
+function smokeNow(t){return .5+.5*Math.sin(t/(FAST?20:150)*Math.PI*2);}
+
+// なぞって見回す
+cv.addEventListener('pointerdown',e=>{if(window.APKit&&APKit.isUI&&APKit.isUI(e.clientX,e.clientY))return;
+  drag={x:e.clientX,y:e.clientY,l0:look.slice()};cv.setPointerCapture&&cv.setPointerCapture(e.pointerId);});
+cv.addEventListener('pointermove',e=>{if(!drag)return;
+  const s=2.2/Math.max(innerWidth,innerHeight);
+  lookT[0]=Math.max(-.55,Math.min(.55,drag.l0[0]-(e.clientX-drag.x)*s));
+  lookT[1]=Math.max(-.4,Math.min(.4,drag.l0[1]+(e.clientY-drag.y)*s));});
+function endDrag(){if(drag){drag=null;lastTouch=performance.now();}}
+cv.addEventListener('pointerup',endDrag);cv.addEventListener('pointercancel',endDrag);
+
+// 画面を消さない
+let wake=null;async function keepAwake(){try{if('wakeLock' in navigator&&document.visibilityState==='visible')wake=await navigator.wakeLock.request('screen');}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')keepAwake();});keepAwake();
+
+// 描画解像度を端末に合わせる
+let fpsAcc=0,fpsN=0,fpsT=performance.now();
+function adapt(dt){
+  if(RS_FIX)return;fpsAcc+=dt;fpsN++;
+  if(performance.now()-fpsT<1500)return;
+  const ms=fpsAcc/fpsN;fpsAcc=0;fpsN=0;fpsT=performance.now();
+  let n=RS;if(ms>26&&RS>.32)n=RS-.08;else if(ms<14&&RS<.8)n=RS+.05;
+  if(n!==RS){RS=Math.round(n*100)/100;alloc();}
+}
+
+let frame=0,last=performance.now();
+function pass(pr,target,w,h){gl.useProgram(pr.p);gl.bindFramebuffer(gl.FRAMEBUFFER,target?target.f:null);gl.viewport(0,0,w,h);}
+function bindTex(unit,tex,loc){gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,tex);gl.uniform1i(loc,unit);}
+function loop(now){
+  const dt=Math.min(100,now-last);last=now;adapt(dt);
+  const t=(now-t0)/1000;
+  const camZ=t*SPEED+seed*7;
+  if(!drag&&now-lastTouch>2500){lookT[0]*=.985;lookT[1]*=.985;}
+  look[0]+=(lookT[0]-look[0])*.08;look[1]+=(lookT[1]-look[1])*.08;
+  const asp=W/H;
+  const box=[Math.max(.62,Math.min(1.7,asp*1.25)),1.];
+  const [pa,pz]=pulseState(camZ);
+  cur^=1;const S=targets.scene[cur],PV=targets.scene[cur^1];
+  // シーン
+  pass(P.scene,S,S.w,S.h);
+  const u=P.scene.u;
+  gl.uniform2f(u.uRes,S.w,S.h);gl.uniform1f(u.uT,t);gl.uniform1f(u.uCamZ,camZ);
+  gl.uniform2f(u.uLook,look[0],look[1]+.02*Math.sin(t*.13));gl.uniform1f(u.uSeed,seed);
+  gl.uniform1f(u.uHue,hueNow());gl.uniform1f(u.uPulseZ,pz);gl.uniform1f(u.uPulseA,pa);
+  gl.uniform2f(u.uBox,box[0],box[1]);gl.uniform1f(u.uEnc,ENC);gl.uniform1f(u.uFrame,frame%997);
+  gl.uniform1f(u.uSmoke,smokeNow(t));gl.uniform1f(u.uSmokeK,SMK);gl.uniform1f(u.uDbg,parseFloat(Q.get('dbg'))||0);
+  gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_3D,noiseTex);gl.uniform1i(u.uNoise,0);
+  bindTex(1,PV.t,u.uPrev);gl.uniform1f(u.uBlend,(fresh||dt>45)?0:.55);fresh=false;
+  gl.drawArrays(gl.TRIANGLES,0,3);
+  // ぼかし(光のにじみ)
+  let src=S,first=true;
+  for(const L of [targets.l1,targets.l2,targets.l3]){
+    const a=L[0],b=L[1];
+    pass(P.down,a,a.w,a.h);bindTex(0,src.t,P.down.u.uTex);
+    gl.uniform2f(P.down.u.uOut,a.w,a.h);gl.uniform2f(P.down.u.uSrcTexel,1/src.w,1/src.h);
+    gl.uniform1f(P.down.u.uDec,first?DEC:1);gl.uniform1f(P.down.u.uEnc,first?ENC:1);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    pass(P.blur,b,b.w,b.h);bindTex(0,a.t,P.blur.u.uTex);gl.uniform2f(P.blur.u.uDir,1/a.w,0);gl.uniform2f(P.blur.u.uSize,b.w,b.h);gl.drawArrays(gl.TRIANGLES,0,3);
+    pass(P.blur,a,a.w,a.h);bindTex(0,b.t,P.blur.u.uTex);gl.uniform2f(P.blur.u.uDir,0,1/a.h);gl.uniform2f(P.blur.u.uSize,a.w,a.h);gl.drawArrays(gl.TRIANGLES,0,3);
+    src=a;first=false;
+  }
+  // 合成
+  pass(P.comp,null,W,H);
+  bindTex(0,S.t,P.comp.u.uScene);bindTex(1,targets.l1[0].t,P.comp.u.uB1);bindTex(2,targets.l2[0].t,P.comp.u.uB2);bindTex(3,targets.l3[0].t,P.comp.u.uB3);
+  gl.uniform2f(P.comp.u.uRes,W,H);gl.uniform1f(P.comp.u.uDec,DEC);gl.uniform1f(P.comp.u.uT,t);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+  frame++;
+  requestAnimationFrame(loop);
+}
+
+// ヒント
+const hint=document.getElementById('hint');
+function showHint(s,ms){hint.innerHTML=s;hint.classList.add('on');setTimeout(()=>hint.classList.remove('on'),ms);}
+
+if(window.APKit)APKit.init({canvas:cv,gifName:'neon-haze-loop',clockFormat:'spec',dock:true,autoHide:true,fullscreenButton:false,
+  buttons:[{label:'✦',name:'mutate',onClick:function(){seed=Math.random()*100;APKit.toast&&APKit.toast('管の並びと煙の流れを組み直したよ');}}]});
+showHint('煙が流れる、光るガラスの回廊。<br>毎分0秒、奥から光の波が駆け抜ける。<br>ネオンの色は1時間で虹を一周。なぞると見回せる',7000);
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
