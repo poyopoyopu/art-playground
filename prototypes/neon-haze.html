@@ -15,6 +15,8 @@
        光の通り道を一歩ずつ曲げて追い、まわりに降着円盤。円盤の奥側は穴の上下に弧になって回り込み、こちらへ来る側が明るい。?bh=0 で消せる
      ・ブラックホールの変化(2026-12-05「変化しないの？」→案1と3): 毎分の光の波が穴に届くと円盤が燃え上がって落ち着く/
        円盤の傾きが4分かけて真横の細い線→上から見下ろす渦→真横と変わり、ゆっくり傾ぎもする(7分周期)
+     ・吸い込まれる迫力(2026-12-05「つまらんなー」→「吸い込まれる迫力を足す」): 穴に近いほど回廊が渦状にねじれる(画面の向きを穴からの距離で回す)、
+       全体が2分で一回転しながら落ちていく、流れの速さ1.5倍、合成で穴へ向かうズームのブレ。?swirl=0 でねじれなし
      ・時計として: 毎分0秒、光の波が手前からブラックホールへ走り込み、消えていた管も一瞬灯る。
        ネオンの色は1時間で虹を一周する。煙の濃さも数分の周期で満ち引きする
      ・なぞると見回せる(離すと正面に戻る)。✦で管の並びと煙の流れを組み直す
@@ -82,7 +84,7 @@ const SCENE=`#version 300 es
 precision highp float;precision highp sampler3D;
 uniform vec2 uRes;uniform float uT;uniform float uCamZ;uniform vec2 uLook;uniform float uSeed;
 uniform float uHue;uniform float uPulseZ;uniform float uPulseA;uniform vec2 uBox;uniform float uEnc;
-uniform float uFrame;uniform float uSmoke;uniform float uSmokeK;uniform float uDbg;uniform sampler2D uPrev;uniform float uBlend;uniform float uSlab;uniform float uInside;uniform float uBH;uniform vec3 uND;uniform float uFlare;uniform sampler3D uNoise;
+uniform float uFrame;uniform float uSmoke;uniform float uSmokeK;uniform float uDbg;uniform sampler2D uPrev;uniform float uBlend;uniform float uSlab;uniform float uInside;uniform float uBH;uniform vec3 uND;uniform float uFlare;uniform float uSwirl;uniform sampler3D uNoise;
 out vec4 o;
 const float D=1.05;
 const float GAP=.07;
@@ -310,6 +312,15 @@ bool bhTrace(vec3 ro,vec3 rd,vec3 bc,out vec3 col,out float T,out vec3 pOut,out 
 }
 void main(){
   vec2 uv=(gl_FragCoord.xy-.5*uRes)/uRes.y;
+  // 穴へ吸い込まれる渦: 穴に近いほど回廊がねじれて巻き込まれる。全体もゆっくり回りながら落ちていく
+  {
+    float RB=BR/BHD/1.05;
+    float r=length(uv);
+    float f=pow(min(1.,RB/max(r,1e-4)),1.25)*smoothstep(RB*.98,RB*1.9,r);
+    float ang=uSwirl*(2.4*f)+uT*.052;
+    float ca=cos(ang),sa=sin(ang);
+    uv=mat2(ca,sa,-sa,ca)*uv;
+  }
   vec3 ro=vec3(sin(uT*.21)*.06*uBox.x,sin(uT*.17+1.)*.05-.08,uCamZ);
   vec3 rd=normalize(vec3(uv*1.05,1.));
   float cy=cos(uLook.x),sy=sin(uLook.x),cp=cos(uLook.y),sp=sin(uLook.y);
@@ -382,7 +393,13 @@ precision highp float;uniform sampler2D uScene,uB1,uB2,uB3;uniform vec2 uRes;uni
 vec3 aces(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
 void main(){
   vec2 uv=gl_FragCoord.xy/uRes;
-  vec3 c=texture(uScene,uv).rgb*uDec;
+  // 穴へ向かう光の筋(中心へのズームのブレ。外側ほど強い)
+  vec2 dir=(vec2(.5)-uv);
+  float zk=.0016*smoothstep(.04,.45,length((uv-.5)*vec2(uRes.x/uRes.y,1.)));
+  float jz=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233))+fract(uT)*7.)*43758.5453);
+  vec3 c=vec3(0.);float wsum=0.;
+  for(int i=0;i<12;i++){float k=float(i)+jz;float w=1.-k/13.;c+=texture(uScene,uv+dir*zk*k).rgb*w;wsum+=w;}
+  c*=uDec/wsum;
   vec3 b=texture(uB1,uv).rgb*.45+texture(uB2,uv).rgb*.55+texture(uB3,uv).rgb*.75;
   c+=b*uDec*.32;
   c=aces(c*1.25);
@@ -432,7 +449,7 @@ addEventListener('resize',()=>{clearTimeout(rsTimer);rsTimer=setTimeout(alloc,15
 // ---------- 状態 ----------
 let seed=Math.random()*100;
 let look=[0,0],lookT=[0,0],drag=null,lastTouch=-1e9;
-const SPEED=.55;
+const SPEED=.85;
 const t0=performance.now();
 function vNow(){ // 時計の時刻(秒)
   const d=new Date();return d.getHours()*3600+d.getMinutes()*60+d.getSeconds()+d.getMilliseconds()/1000;}
@@ -500,7 +517,7 @@ function loop(now){
   gl.uniform2f(u.uLook,look[0],look[1]+.02*Math.sin(t*.13));gl.uniform1f(u.uSeed,seed);
   gl.uniform1f(u.uHue,hueNow());gl.uniform1f(u.uPulseZ,pz);gl.uniform1f(u.uPulseA,pa);
   gl.uniform2f(u.uBox,box[0],box[1]);gl.uniform1f(u.uEnc,ENC);gl.uniform1f(u.uFrame,frame%997);
-  gl.uniform1f(u.uSmoke,smokeNow(t));gl.uniform1f(u.uSmokeK,SMK);gl.uniform1f(u.uSlab,Q.get('slab')==='0'?0:1);gl.uniform1f(u.uInside,Q.get('inside')==='1'?1:0);gl.uniform1f(u.uBH,Q.get('bh')==='0'?0:1);const nd=diskNormal();gl.uniform3f(u.uND,nd[0],nd[1],nd[2]);gl.uniform1f(u.uFlare,flareNow());gl.uniform1f(u.uDbg,parseFloat(Q.get('dbg'))||0);
+  gl.uniform1f(u.uSmoke,smokeNow(t));gl.uniform1f(u.uSmokeK,SMK);gl.uniform1f(u.uSlab,Q.get('slab')==='0'?0:1);gl.uniform1f(u.uInside,Q.get('inside')==='1'?1:0);gl.uniform1f(u.uBH,Q.get('bh')==='0'?0:1);gl.uniform1f(u.uSwirl,Q.get('swirl')==='0'?0:1);const nd=diskNormal();gl.uniform3f(u.uND,nd[0],nd[1],nd[2]);gl.uniform1f(u.uFlare,flareNow());gl.uniform1f(u.uDbg,parseFloat(Q.get('dbg'))||0);
   gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_3D,noiseTex);gl.uniform1i(u.uNoise,0);
   bindTex(1,PV.t,u.uPrev);gl.uniform1f(u.uBlend,(fresh||dt>45)?0:.55);fresh=false;
   gl.drawArrays(gl.TRIANGLES,0,3);
