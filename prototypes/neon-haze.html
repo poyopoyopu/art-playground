@@ -13,6 +13,8 @@
        (前の版=回廊の中に煙が湧く形は ?inside=1 で見られる。?slab=0 でガラスの中の煙を消す)
      ・回廊の奥の真ん中にブラックホール(2026-12-05 おっちゃん「真ん中にブラックホールとかあると面白いかも」→「美しくない」で作り直し)。
        光の通り道を一歩ずつ曲げて追い、まわりに降着円盤。円盤の奥側は穴の上下に弧になって回り込み、こちらへ来る側が明るい。?bh=0 で消せる
+     ・ブラックホールの変化(2026-12-05「変化しないの？」→案1と3): 毎分の光の波が穴に届くと円盤が燃え上がって落ち着く/
+       円盤の傾きが4分かけて真横の細い線→上から見下ろす渦→真横と変わり、ゆっくり傾ぎもする(7分周期)
      ・時計として: 毎分0秒、光の波が手前からブラックホールへ走り込み、消えていた管も一瞬灯る。
        ネオンの色は1時間で虹を一周する。煙の濃さも数分の周期で満ち引きする
      ・なぞると見回せる(離すと正面に戻る)。✦で管の並びと煙の流れを組み直す
@@ -80,7 +82,7 @@ const SCENE=`#version 300 es
 precision highp float;precision highp sampler3D;
 uniform vec2 uRes;uniform float uT;uniform float uCamZ;uniform vec2 uLook;uniform float uSeed;
 uniform float uHue;uniform float uPulseZ;uniform float uPulseA;uniform vec2 uBox;uniform float uEnc;
-uniform float uFrame;uniform float uSmoke;uniform float uSmokeK;uniform float uDbg;uniform sampler2D uPrev;uniform float uBlend;uniform float uSlab;uniform float uInside;uniform float uBH;uniform sampler3D uNoise;
+uniform float uFrame;uniform float uSmoke;uniform float uSmokeK;uniform float uDbg;uniform sampler2D uPrev;uniform float uBlend;uniform float uSlab;uniform float uInside;uniform float uBH;uniform vec3 uND;uniform float uFlare;uniform sampler3D uNoise;
 out vec4 o;
 const float D=1.05;
 const float GAP=.07;
@@ -249,9 +251,10 @@ const float BHD=4.6;            // カメラからの距離
 const float BRS=.085;           // 事象の地平線の半径
 const float BR=.5;              // 光が曲がる範囲(この外はまっすぐ)
 const float RIN=.2,ROUT=.48;   // 円盤の内側・外側
-const vec3 ND=normalize(vec3(0.,1.,-.21));   // 円盤の向き(少し上から見下ろす)
+
+#define ND uND
 vec3 diskCol(vec3 q,float rr,vec3 v,out float al){
-  vec3 eX=vec3(1.,0.,0.),eZ=normalize(cross(eX,ND));
+  vec3 eX=normalize(cross(vec3(0.,0.,1.),ND)),eZ=normalize(cross(eX,ND));
   float ang=atan(dot(q,eZ),dot(q,eX));
   float om=.55*pow(rr/RIN,-1.5);
   float sw=ang+uT*om;
@@ -262,16 +265,21 @@ vec3 diskCol(vec3 q,float rr,vec3 v,out float al){
   float streak=smoothstep(.25,.85,n*.6+n2*.55);
   float tR=clamp((rr-RIN)/(ROUT-RIN),0.,1.);
   float I=pow(1.-tR,1.6)*smoothstep(0.,.06,tR)*smoothstep(1.,.85,tR)*(.35+1.3*streak);
+  // 光の波を飲み込むと燃え上がる(内側から外へ広がる)
+  float fl=uFlare*mix(1.,.55,tR);
+  I*=1.+fl*2.6;
   vec3 hot=vec3(1.,.96,.9);
   vec3 mid=neonCol(fract(.15+tR*.7));
   vec3 outc=pastel(.05+tR*.3);
-  vec3 c=mix(hot,mix(mid,outc,smoothstep(.4,1.,tR)),smoothstep(.0,.22,tR));
+  vec3 c=mix(hot,mix(mid,outc,smoothstep(.4,1.,tR)),smoothstep(.0,.14,tR));
   // 回ってこっちへ来る側は明るく(ドップラー)
+  c=mix(c,hot,fl*.45);
   vec3 tang=normalize(cross(ND,q));
   float dop=1.+.6*dot(tang,-normalize(v));
   dop=max(dop,.25);
   al=clamp(I*1.4,0.,.95);
-  return c*I*dop*dop*dop*4.;
+  float face=abs(dot(ND,normalize(v)));
+  return c*I*dop*dop*dop*mix(4.,1.9,face);
 }
 bool bhTrace(vec3 ro,vec3 rd,vec3 bc,out vec3 col,out float T,out vec3 pOut,out vec3 dOut,out float rmin,out float tEnter){
   col=vec3(0.);T=1.;pOut=ro;dOut=rd;rmin=1e3;tEnter=0.;
@@ -437,6 +445,15 @@ function pulseState(camZ){
   return [a,z];
 }
 function hueNow(){const v=vNow(),per=FAST?120:3600;return (v%per)/per*Math.PI*2;}
+function flareNow(){ // 毎分の光の波が穴に届いた瞬間から燃え上がり、ゆっくり落ち着く
+  const v=vNow(),per=FAST?10:60,s=v%per,a=s-2.1;
+  if(a<0)return 0;return (1-Math.exp(-a*7))*Math.exp(-a/2.6);}
+function diskNormal(){ // 円盤の傾き: 4分かけて真横(細い線)→上から見下ろす渦→真横、ゆっくり傾ぎもする
+  const v=vNow(),P=FAST?40:240,Q2=FAST?70:420;
+  const tilt=.05+1.1*(.5-.5*Math.cos(v/P*Math.PI*2));
+  const roll=.28*Math.sin(v/Q2*Math.PI*2);
+  let x=Math.sin(roll)*Math.cos(tilt),y=Math.cos(roll)*Math.cos(tilt),z=-Math.sin(tilt);
+  const l=Math.hypot(x,y,z);return [x/l,y/l,z/l];}
 function smokeNow(t){return .5+.5*Math.sin(t/(FAST?20:150)*Math.PI*2);}
 
 // なぞって見回す
@@ -483,7 +500,7 @@ function loop(now){
   gl.uniform2f(u.uLook,look[0],look[1]+.02*Math.sin(t*.13));gl.uniform1f(u.uSeed,seed);
   gl.uniform1f(u.uHue,hueNow());gl.uniform1f(u.uPulseZ,pz);gl.uniform1f(u.uPulseA,pa);
   gl.uniform2f(u.uBox,box[0],box[1]);gl.uniform1f(u.uEnc,ENC);gl.uniform1f(u.uFrame,frame%997);
-  gl.uniform1f(u.uSmoke,smokeNow(t));gl.uniform1f(u.uSmokeK,SMK);gl.uniform1f(u.uSlab,Q.get('slab')==='0'?0:1);gl.uniform1f(u.uInside,Q.get('inside')==='1'?1:0);gl.uniform1f(u.uBH,Q.get('bh')==='0'?0:1);gl.uniform1f(u.uDbg,parseFloat(Q.get('dbg'))||0);
+  gl.uniform1f(u.uSmoke,smokeNow(t));gl.uniform1f(u.uSmokeK,SMK);gl.uniform1f(u.uSlab,Q.get('slab')==='0'?0:1);gl.uniform1f(u.uInside,Q.get('inside')==='1'?1:0);gl.uniform1f(u.uBH,Q.get('bh')==='0'?0:1);const nd=diskNormal();gl.uniform3f(u.uND,nd[0],nd[1],nd[2]);gl.uniform1f(u.uFlare,flareNow());gl.uniform1f(u.uDbg,parseFloat(Q.get('dbg'))||0);
   gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_3D,noiseTex);gl.uniform1i(u.uNoise,0);
   bindTex(1,PV.t,u.uPrev);gl.uniform1f(u.uBlend,(fresh||dt>45)?0:.55);fresh=false;
   gl.drawArrays(gl.TRIANGLES,0,3);
