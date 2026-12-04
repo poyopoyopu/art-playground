@@ -3,12 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>NEON HAZE — 煙が流れる、光るガラスの回廊</title>
+<title>NEON HAZE — ガラスの中を煙が流れる、光る回廊</title>
 <!-- NEON HAZE — クロちゃん(Claude)作。2026-12-05
      おっちゃんが見せた動画3本(パステルの煙/光る芯の塊/ネオン管のガラス回廊)から、
      「Bの回廊にAの煙を流す、リアルで美しく」。
      ・ガラスの回廊を奥へ進み続ける。ネオン管は床・壁・天井に映り込む(鏡の反射を3回まで計算)
-     ・回廊の中をパステルの煙が流れる。煙は立体(3Dノイズの体積)で、近くのネオン管の光を受けて色づく
+     ・壁・床・天井のガラス板の中をパステルの煙が流れる(2026-12-05 おっちゃん「煙を中に入れ込んで」→「ガラスの枠の中」)。
+       煙は立体(3Dノイズの体積)で、板の厚みの中だけにあり、回廊の通り道は透けたまま。ネオン管の光を受けて色づく
+       (前の版=回廊の中に煙が湧く形は ?inside=1 で見られる。?slab=0 でガラスの中の煙を消す)
      ・時計として: 毎分0秒、奥から光の波が回廊を駆け抜け、消えていた管も一瞬灯る。
        ネオンの色は1時間で虹を一周する。煙の濃さも数分の周期で満ち引きする
      ・なぞると見回せる(離すと正面に戻る)。✦で管の並びと煙の流れを組み直す
@@ -76,7 +78,7 @@ const SCENE=`#version 300 es
 precision highp float;precision highp sampler3D;
 uniform vec2 uRes;uniform float uT;uniform float uCamZ;uniform vec2 uLook;uniform float uSeed;
 uniform float uHue;uniform float uPulseZ;uniform float uPulseA;uniform vec2 uBox;uniform float uEnc;
-uniform float uFrame;uniform float uSmoke;uniform float uSmokeK;uniform float uDbg;uniform sampler2D uPrev;uniform float uBlend;uniform sampler3D uNoise;
+uniform float uFrame;uniform float uSmoke;uniform float uSmokeK;uniform float uDbg;uniform sampler2D uPrev;uniform float uBlend;uniform float uSlab;uniform float uInside;uniform sampler3D uNoise;
 out vec4 o;
 const float D=1.05;
 const float GAP=.07;
@@ -144,32 +146,6 @@ vec3 wallEmit(vec3 p,float sid,float u,float L,float dist){
   e+=vec3(.45,.55,.6)*exp(-dz2*dz2/(pix*pix*.4))*.05;
   return e;
 }
-vec3 shade(vec3 ro,vec3 rd,out float tFirst){
-  vec3 col=vec3(0.),thr=vec3(1.);float dist=0.;tFirst=1e3;
-  for(int b=0;b<3;b++){
-    if(b==2&&thr.g<.12)break;
-    vec2 sd=vec2(rd.x>=0.?1.:-1.,rd.y>=0.?1.:-1.);
-    vec2 rdd=vec2(abs(rd.x)<1e-5?sd.x*1e-5:rd.x,abs(rd.y)<1e-5?sd.y*1e-5:rd.y);
-    vec2 tt=(sd*uBox-ro.xy)/rdd;
-    float t;bool ax=tt.x<tt.y;t=ax?tt.x:tt.y;
-    vec3 p=ro+rd*t;dist+=t;if(b==0)tFirst=t;
-    float sid,u,L;vec3 n;
-    if(ax){sid=sd.x>0.?0.:1.;u=p.y;L=uBox.y;n=vec3(-sd.x,0.,0.);}
-    else{sid=sd.y>0.?2.:3.;u=p.x;L=uBox.x;n=vec3(0.,-sd.y,0.);}
-    float fog=exp(-dist*.05);
-    vec3 e=wallEmit(p,sid,u,L,dist);
-    float smudge=nz(p*.35+vec3(sid*.3));
-    vec3 alb=vec3(.035,.045,.05)*(.7+.6*smudge);
-    col+=thr*(e+alb*lightAt(p)*1.3)*fog;
-    float F=(sid==3.)?.46:.3;
-    F*=.85+.3*smudge;
-    thr*=F*vec3(.92,.97,1.);
-    // ガラスのわずかなゆがみで反射をにじませる
-    vec3 jit=(vec3(nz(p*.08),nz(p*.08+.33),nz(p*.08+.66))-.5)*.004;
-    rd=normalize(reflect(rd,n)+jit);ro=p+n*.002;
-  }
-  return col;
-}
 // 煙の濃さ
 vec3 flow(){return vec3(0.,-uT*.16,-uT*.22);}
 float gBig,gMix,gShade;
@@ -201,6 +177,71 @@ vec3 pastel(float t){
   t=fract(t*2.4);
   return t<.25?mix(a,b2,t*4.):t<.5?mix(b2,c,(t-.25)*4.):t<.75?mix(c,d,(t-.5)*4.):mix(d,a,(t-.75)*4.);
 }
+// ガラス板の中の煙(板の厚みの中だけを流れる)
+float densW(vec3 p,out float tintN){
+  vec3 q=p+vec3(0.,-uT*.05,-uT*.3);
+  vec3 w=vec3(nz(q*.05+.11),nz(q*.05+.47),nz(q*.05+.83))-.5;
+  vec3 qw=q+w*5.;
+  float big=nz(vec3(p.x*.06,p.y*.06,p.z*.05)+vec3(0.,-uT*.008,-uT*.02)+uSeed*.013);
+  tintN=nz(vec3(p.x*.09,p.y*.09,p.z*.06)+vec3(.5,-uT*.006,uSeed*.02));
+  float m=smoothstep(.48-uSmoke*.06,.62,big);
+  float lo=loF(qw);
+  float base=smoothstep(.5,.62,lo)*m;
+  if(base<.001){gShade=1.;return 0.;}
+  float det=nz(qw*.62+.7)*.6+nz(qw*1.35+.2)*.4;
+  float v=clamp(base-(1.-det)*.6,0.,1.)*1.6;
+  float lo2=loF(qw+vec3(0.,.3,0.));
+  gShade=mix(1.3,.6,smoothstep(.45,.65,lo2));
+  return v*(.75+uSmoke*.5);
+}
+const float SLAB=.45;   // ガラス板の厚み
+vec3 slab(vec3 p,vec3 rd,vec3 n,int ns,float jt,float dist){
+  float cosA=max(.15,abs(dot(rd,n)));
+  float len=min(SLAB/cosA,1.3);
+  vec3 S=vec3(0.);float T=1.;float dt=len/float(ns);
+  for(int i=0;i<18;i++){
+    if(i>=ns)break;
+    vec3 q=p+rd*((float(i)+jt)*dt);
+    float tn;float d=densW(q,tn);
+    if(d>.003){
+      vec3 Lc=lightAt(q);
+      vec3 c=pastel(tn+uSeed*.1)*(.07+Lc*1.1)+Lc*.08;
+      c*=gShade;
+      float a=1.-exp(-d*dt*4.5*uSmokeK);
+      S+=T*a*c;T*=1.-a;
+      if(T<.03)break;
+    }
+  }
+  return S;
+}
+vec3 shade(vec3 ro,vec3 rd,out float tFirst,float jt){
+  vec3 col=vec3(0.),thr=vec3(1.);float dist=0.;tFirst=1e3;
+  for(int b=0;b<3;b++){
+    if(b==2&&thr.g<.12)break;
+    vec2 sd=vec2(rd.x>=0.?1.:-1.,rd.y>=0.?1.:-1.);
+    vec2 rdd=vec2(abs(rd.x)<1e-5?sd.x*1e-5:rd.x,abs(rd.y)<1e-5?sd.y*1e-5:rd.y);
+    vec2 tt=(sd*uBox-ro.xy)/rdd;
+    float t;bool ax=tt.x<tt.y;t=ax?tt.x:tt.y;
+    vec3 p=ro+rd*t;dist+=t;if(b==0)tFirst=t;
+    float sid,u,L;vec3 n;
+    if(ax){sid=sd.x>0.?0.:1.;u=p.y;L=uBox.y;n=vec3(-sd.x,0.,0.);}
+    else{sid=sd.y>0.?2.:3.;u=p.x;L=uBox.x;n=vec3(0.,-sd.y,0.);}
+    float fog=exp(-dist*.05);
+    vec3 e=wallEmit(p,sid,u,L,dist);
+    float smudge=nz(p*.35+vec3(sid*.3));
+    vec3 alb=vec3(.03,.038,.042)*(.7+.6*smudge);
+    float F=(sid==3.)?.42:.28;
+    F*=.85+.3*smudge;
+    // ガラスの向こう(板の中)の煙。近い所ほど丁寧に、反射の中は粗く
+    vec3 sm=vec3(0.);
+    if(uSlab>0.&&dist<15.){int ns=b==0?(dist<6.?16:10):5;sm=slab(p,rd,n,ns,jt,dist);}
+    col+=thr*(e+alb*lightAt(p)*1.1+(1.-F)*sm)*fog;
+    thr*=F*vec3(.92,.97,1.);
+    vec3 jit=(vec3(nz(p*.08),nz(p*.08+.33),nz(p*.08+.66))-.5)*.004;
+    rd=normalize(reflect(rd,n)+jit);ro=p+n*.002;
+  }
+  return col;
+}
 void main(){
   vec2 uv=(gl_FragCoord.xy-.5*uRes)/uRes.y;
   vec3 ro=vec3(sin(uT*.21)*.06*uBox.x,sin(uT*.17+1.)*.05-.08,uCamZ);
@@ -209,13 +250,15 @@ void main(){
   rd.yz=mat2(cp,sp,-sp,cp)*rd.yz;
   rd.xz=mat2(cy,sy,-sy,cy)*rd.xz;
   if(uDbg>0.){vec3 pp=vec3(uv.x*2.*uBox.y,uv.y*2.*uBox.y,uCamZ+3.);float tn;float dd=dens(pp,tn);float vv=uDbg<1.5?dd*4.:uDbg<2.5?gBig:uDbg<3.5?gMix:nz(vec3(uv*2.,.3));if(uDbg>1.5)vv=step(.5,fract(vv*10.))*.15+vv*.6;o=vec4(vec3(vv)*.2*uEnc,1.);return;}
-  float tF;vec3 surf=shade(ro,rd,tF);
+  float jt0=h1(vec3(gl_FragCoord.xy,uFrame+.5));
+  float tF;vec3 surf=shade(ro,rd,tF,jt0);
   // 煙をレイマーチ(近いほど細かく)
   float tMax=min(tF,13.);
   const int N=44;
   float jt=h1(vec3(gl_FragCoord.xy,uFrame));
   vec3 S=vec3(0.);float T=1.;float tPrev=0.;
   for(int i=0;i<N;i++){
+    if(uInside<.5)break;
     float f=(float(i)+jt)/float(N);
     float t=tMax*f*f*.65+tMax*f*.35;
     float dt=t-tPrev;tPrev=t;
@@ -371,7 +414,7 @@ function loop(now){
   gl.uniform2f(u.uLook,look[0],look[1]+.02*Math.sin(t*.13));gl.uniform1f(u.uSeed,seed);
   gl.uniform1f(u.uHue,hueNow());gl.uniform1f(u.uPulseZ,pz);gl.uniform1f(u.uPulseA,pa);
   gl.uniform2f(u.uBox,box[0],box[1]);gl.uniform1f(u.uEnc,ENC);gl.uniform1f(u.uFrame,frame%997);
-  gl.uniform1f(u.uSmoke,smokeNow(t));gl.uniform1f(u.uSmokeK,SMK);gl.uniform1f(u.uDbg,parseFloat(Q.get('dbg'))||0);
+  gl.uniform1f(u.uSmoke,smokeNow(t));gl.uniform1f(u.uSmokeK,SMK);gl.uniform1f(u.uSlab,Q.get('slab')==='0'?0:1);gl.uniform1f(u.uInside,Q.get('inside')==='1'?1:0);gl.uniform1f(u.uDbg,parseFloat(Q.get('dbg'))||0);
   gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_3D,noiseTex);gl.uniform1i(u.uNoise,0);
   bindTex(1,PV.t,u.uPrev);gl.uniform1f(u.uBlend,(fresh||dt>45)?0:.55);fresh=false;
   gl.drawArrays(gl.TRIANGLES,0,3);
@@ -402,7 +445,7 @@ function showHint(s,ms){hint.innerHTML=s;hint.classList.add('on');setTimeout(()=
 
 if(window.APKit)APKit.init({canvas:cv,gifName:'neon-haze-loop',clockFormat:'spec',dock:true,autoHide:true,fullscreenButton:false,
   buttons:[{label:'✦',name:'mutate',onClick:function(){seed=Math.random()*100;APKit.toast&&APKit.toast('管の並びと煙の流れを組み直したよ');}}]});
-showHint('煙が流れる、光るガラスの回廊。<br>毎分0秒、奥から光の波が駆け抜ける。<br>ネオンの色は1時間で虹を一周。なぞると見回せる',7000);
+showHint('ガラスの中を煙が流れる、光る回廊。<br>毎分0秒、奥から光の波が駆け抜ける。<br>ネオンの色は1時間で虹を一周。なぞると見回せる',7000);
 requestAnimationFrame(loop);
 })();
 </script>
