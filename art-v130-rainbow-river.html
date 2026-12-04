@@ -812,7 +812,7 @@ canvas.addEventListener('pointerdown', (e) => {
   if (pts.size >= 2) { ptr.down = false; noSplit = true; man.on = true; orb = orbRef(); return; }
   if (noSplit) return;
   ptr.down = true; setPtr(e); ptr.vx = ptr.vy = 0;
-  ptr.armed = false; ptr.armT = performance.now();   // 指が動くか0.26秒押したら割り始める(タップと区別するため。川の上でも同じ)
+  ptr.armed = !diveMode; ptr.armT = performance.now();
 });
 canvas.addEventListener('pointermove', (e) => {
   const q = pts.get(e.pointerId); if (!q) return;
@@ -830,6 +830,7 @@ canvas.addEventListener('pointermove', (e) => {
   if (ptr.down) setPtr(e);
 });
 const endPtr = (e) => {
+  if (e.pointerId === tap.id) lastMoved = tap.moved || noSplit;
   if (e.type === 'pointerup' && e.pointerId === tap.id && !tap.moved && !noSplit && pts.size === 1 && performance.now() - tap.t < 400) onTap(e.clientX, e.clientY);
   if (e.pointerId === tap.id) tap.id = -1;
   pts.delete(e.pointerId);
@@ -837,7 +838,15 @@ const endPtr = (e) => {
   if (pts.size === 0) { ptr.down = false; noSplit = false; }
   else if (!noSplit) ptr.down = false;
 };
-canvas.addEventListener('pointerup', endPtr); canvas.addEventListener('pointercancel', endPtr); canvas.addEventListener('pointerleave', endPtr);
+// iPhoneのSafariは、指を離したとき pointerleave が pointerup より先に来ることがあり、そこで終わらせるとタップが消えていた
+// (2026/12/04 おっちゃん「魚タッチがなくなったよ」)。指は setPointerCapture で捕まえているので、終わりは pointerup と pointercancel だけで見る
+canvas.addEventListener('pointerup', endPtr); canvas.addEventListener('pointercancel', endPtr);
+// 予備: それでも pointerup でタップが拾えなかったとき、ブラウザの click(指を動かさずに離したときだけ来る)で拾う
+let lastTapAt = 0, lastMoved = false;
+canvas.addEventListener('click', (e) => {
+  if (performance.now() - lastTapAt < 700 || lastMoved) return;
+  onTap(e.clientX, e.clientY);
+});
 // iPhoneのSafariで、2本指の操作が画面の拡大にならないように
 document.addEventListener('gesturestart', (e) => e.preventDefault());
 document.addEventListener('gesturechange', (e) => e.preventDefault());
@@ -1001,20 +1010,22 @@ function noteFor(key) {
   return k ? NOTES[k] : null;
 }
 function onTap(cx, cy) {
-  // 川の上でタップしたときは、潜ってからその魚を追いかける(2026/12/04 おっちゃん「魚タッチがなくなったよ」「名前と追随ね」。
-  // 開くといつも川の上になったので、川の上でもタップを効かせる)。潜っていく途中(diveW<0.5)のタップは使わない
-  if (!species.length || (diveMode && diveW < 0.5)) return;
+  // 潜っている間だけ(川の上から狙った魚をタップするのは難しい、2026/12/04 おっちゃん)
+  if (!diveMode || diveW < 0.5 || !species.length) return;
+  lastTapAt = performance.now();
   const r = canvas.getBoundingClientRect();
   const nx = ((cx - r.left) / r.width) * 2 - 1, ny = -(((cy - r.top) / r.height) * 2 - 1);
   const e = vp.elements, aspect = W / H, tanH = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-  let best = null, bestS = 1;
+  let best = null, bestS = 1e9;
   // 画面の上で、指から体の半分の長さ(少し甘め、最低でも画面の高さの3.5%)以内の魚。同じくらいなら手前の魚
   const test = (x, y, z, len, cand) => {
     const cw = e[3]*x + e[7]*y + e[11]*z + e[15]; if (cw < 0.15) return;
     const sx = (e[0]*x + e[4]*y + e[8]*z + e[12]) / cw, sy = (e[1]*x + e[5]*y + e[9]*z + e[13]) / cw;
     const d = Math.hypot((sx - nx) * aspect, sy - ny);
     const rad = Math.max(0.07, 0.55 * len / (cw * tanH));
-    const s = d / rad + cw * 0.004;
+    if (d > rad) return;
+    // 指の下にいる魚のうち、体の真ん中が指にいちばん近い魚(前は「体の大きさで割った近さ」で、カメラのすぐ前の大きな魚がどこを触っても選ばれやすかった)
+    const s = d + cw * 0.002;
     if (s < bestS) { bestS = s; best = cand; }
   };
   for (let i = 0; i < N; i++) test(P[i*3], P[i*3+1], P[i*3+2], scaleOf[i] * species[spOf[i]].len, { kind: 'fish', i });
@@ -1022,7 +1033,6 @@ function onTap(cx, cy) {
   for (const sq of squids) { sq.a.getCenter(_fc); test(_fc.x, _fc.y, _fc.z, 0.45 * SQ_S, { kind: 'squid', sq }); }
   if (prawn && prawn.g.visible) { prawn.a.getCenter(_fc); test(_fc.x, _fc.y, _fc.z, 0.3 * SQ_S, { kind: 'prawn' }); }   // 小さいので当たりを甘めに
   if (!best) { endFocus(); return; }
-  if (!diveMode) { setDive(true); pendingFocus = { kind: 'pick', c: best }; return; }
   startFocus(best);
 }
 function startFocus(c, label) {
@@ -1088,7 +1098,6 @@ function chooseFromList(it) {
 // 潜りきったら(diveW>0.5)、選んだ種のうちカメラにいちばん近い1匹(前にいる方を優先)を追いかける
 function resolvePending() {
   const it = pendingFocus; pendingFocus = null;
-  if (it.kind === 'pick') { startFocus(it.c); return; }   // 川の上でタップした、その1匹
   const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
   if (it.kind === 'fish') {
     let best = -1, bd = 1e9;
@@ -1821,7 +1830,7 @@ window.addEventListener('resize', () => { resize(); });
 const hintEl = document.getElementById('hint');
 let hintTimer = 0;
 function showHint() {
-  hintEl.innerHTML = diveMode ? '魚をタップすると、名前と説明<br>なぞると、群れが割れる<br>2本指で回す・つまんで寄る<br>下の🐟で川の上へ(次に潜ると別の色)、📖で見どころ・魚を選ぶ' : 'なぞると、虹の帯が割れる<br>魚をタップすると、潜ってその魚を追う<br>2本指で回す・つまんで寄る<br>下の🐟で潜る、📖で見どころ・魚を選ぶ';
+  hintEl.innerHTML = diveMode ? '魚をタップすると、名前と説明<br>なぞると、群れが割れる<br>2本指で回す・つまんで寄る<br>下の🐟で川の上へ(次に潜ると別の色)、📖で見どころ・魚を選ぶ' : 'なぞると、虹の帯が割れる<br>2本指で回す・つまんで寄る<br>下の🐟で潜る、📖で見どころ・魚を選ぶ';
   hintEl.classList.add('show');
   hintTimer = setTimeout(hideHint, 7000);
 }
