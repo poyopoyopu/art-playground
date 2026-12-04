@@ -10,7 +10,7 @@
      5分でひと巡りの見どころ(壁の時計の分で決まる。毎分0秒には帯を光の波が走る):
        分%5=0 静かな虹(正時だけは「ほどける」) / 1 クロマグロが帯を突っ切る / 2 ほどける → 隣どうしが色を比べて入れ替わり、虹が組み上がる /
        3 カメラが川に潜って群れと並んで泳ぐ / 4 逆流(群れが一斉に折り返し、虹が逆に流れる)
-     ボタン: ✦ 川筋を変える / 🐟 潜りっぱなし(2026/12/03 おっちゃん「DIVEでずっとみていたいわね」。
+     ボタン: ✦ 川筋を変える / 🐟 潜る(2026/12/04〜 潜っている間に押すと次の色のゾーンへ。川の上へは📖の「川の上へ戻る」) / 🐟 潜りっぱなし(2026/12/03 おっちゃん「DIVEでずっとみていたいわね」。
        150秒で川の中を下流へ進んで上流へ戻り、横・前・斜めへゆっくり回り込む。マグロは目の前を横切る。潜っている間は「ほどける→並び直す」と「潜る」は出さない(見どころはマグロと逆流だけ)。次に開いたときも覚えている。?dive=1/0) / 📖 見どころを今見る・魚を選ぶ・元の川に戻す(2026/12/04、▶と↻はボタンが増えすぎたのでこの中へ移した)。
      水の表現(2026/12/03 おっちゃん「Dに進んでくれ」): 魚の体に水面からの揺れる光の網目が映る(潜るほど強い)/遠い魚ほど赤→緑の順に色が抜けて深い青に沈む/
        潜るほど背景が深い青になり、上からの光の筋がゆらゆら揺れる。丸いボケ玉は使わない。
@@ -700,6 +700,8 @@ async function init() {
     let acc = 0;
     for (let s = 0; s < NS; s++) { slotU[s] = (acc + w[s] * rand(0.1, 0.9)) / tot; acc += w[s]; }
   }
+  buildZones();
+  if (diveMode) pickZone(-1);
   // 捕食者
   const tuna = Object.values(extras).find(x => x.role === 'predator');
   if (tuna) {
@@ -1056,6 +1058,7 @@ function buildList() {
     b.addEventListener('click', () => { closeList(); fn(); });
     flistB.appendChild(b);
   };
+  if (diveMode) { sec('潜っている'); act('川の上へ戻る', '↑', () => setDive(false)); act('次の色のゾーンへ(🐟でも)', '🐟', () => pickZone(zoneI)); }
   sec('見どころを今見る');
   if (predator) act('クロマグロが突っ切る', '▶', () => startEvent(1));
   act('逆流', '▶', () => startEvent(4));
@@ -1163,9 +1166,26 @@ function updateCamera(time, dt) {
   if (diveW > 0.002) {
     if (!manualNow && !focus) diveClock += dt;
     const T = diveClock;
-    // 150秒で下流へ進んで上流へ戻る
-    const uc = 0.2 + 0.46 * (0.5 - 0.5 * Math.cos(2 * Math.PI * T / 150));
-    const goingDown = Math.sin(2 * Math.PI * T / 150) >= 0;
+    let uc, goingDown;
+    if (zoneI >= 0 && zoneU) {
+      // 色のゾーンの群れと一緒に流れる。下流の端まで来たら、上流から入ってきた色に乗り換える
+      let zu = zoneNow(zoneI);
+      if (zu == null || zu > ZU1 || zu < ZU0 - 0.08) {
+        let j = -1, bd = 9;
+        for (let z = 0; z < ZONES.length; z++) { const u = zoneNow(z); if (inRange(u) && u < bd) { bd = u; j = z; } }
+        if (j >= 0 && j !== zoneI) { zoneI = j; note(ZONES[j][0] + 'のゾーン'); }
+        zu = zoneNow(zoneI);
+      }
+      const target = Math.min(ZU1, Math.max(ZU0, (zu == null ? 0.4 : zu) + 0.02 * Math.sin(T / 23)));
+      const step = Math.min(Math.max(target - ucCur, -0.12 * dt), 0.12 * dt);   // 遠い色へは毎秒12%で泳いでいく(長くて7秒くらい)
+      ucCur += step; uc = ucCur;
+      if (Q.has('ucfix')) uc = +Q.get('ucfix');   // テスト用: 潜ったカメラを川のこの位置に固定
+      goingDown = step >= -0.004 * dt;
+    } else {
+      // 150秒で下流へ進んで上流へ戻る(ゾーンが作れなかったとき)
+      uc = 0.2 + 0.46 * (0.5 - 0.5 * Math.cos(2 * Math.PI * T / 150));
+      goingDown = Math.sin(2 * Math.PI * T / 150) >= 0;
+    }
     lookAhead += ((goingDown ? 0.05 : -0.05) - lookAhead) * (1 - Math.exp(-dt * 0.25));
     const wd = river.width * hh;
     let sA, sB, mix;
@@ -1796,7 +1816,7 @@ window.addEventListener('resize', () => { resize(); });
 const hintEl = document.getElementById('hint');
 let hintTimer = 0;
 function showHint() {
-  hintEl.innerHTML = diveMode ? '魚をタップすると、名前と説明<br>なぞると、群れが割れる<br>2本指で回す・つまんで寄る<br>下の📖で見どころ・魚を選ぶ、🐟で川の上へ' : 'なぞると、虹の帯が割れる<br>2本指で回す・つまんで寄る<br>下の🐟で潜りっぱなし、📖で見どころ・魚を選ぶ';
+  hintEl.innerHTML = diveMode ? '魚をタップすると、名前と説明<br>なぞると、群れが割れる<br>2本指で回す・つまんで寄る<br>下の🐟で次の色のゾーンへ、📖で見どころ・魚を選ぶ・川の上へ' : 'なぞると、虹の帯が割れる<br>2本指で回す・つまんで寄る<br>下の🐟で潜りっぱなし、📖で見どころ・魚を選ぶ';
   hintEl.classList.add('show');
   hintTimer = setTimeout(hideHint, 7000);
 }
@@ -1813,8 +1833,39 @@ window.addEventListener('pointerdown', keepAwake, { once: true });
 keepAwake();
 
 // ---------- ボタン ----------
+// ---------- 潜っている間の「色のゾーン」(2026/12/04 おっちゃん「ダイブボタンをまた押したら違う色のゾーンにしてよ」) ----------
+// 帯を色で6つに分け(赤・橙・黄・緑・青・紫)、潜っている間はカメラが1つの色の群れと一緒に流れていく。
+// 潜っている間に🐟を押すと、次の色(赤→橙→黄→緑→青→紫→赤)へ川の中を泳いで移る(いま川の見える所にいない色は飛ばす)。
+// 群れが下流の端まで来たら、上流から入ってきた色に乗り換える。川の上へ戻るのは📖の「川の上へ戻る」
+const ZONES = [['赤', 345, 20], ['橙', 20, 45], ['黄', 45, 75], ['緑', 75, 165], ['青', 165, 255], ['紫', 255, 345]];
+const ZU0 = 0.04, ZU1 = 0.93;   // カメラが乗っていける川の範囲(帯の全長の割合)。両端の近くでも魚の出入りは見えないことを確かめた(?ucfix=で固定して見られる)
+let zoneU = null, zoneI = -1, ucCur = 0.4;
+function buildZones() {
+  // 各色の魚がいる席の真ん中(席の位置は流れる前の0..1。円の平均で、端をまたいでも大丈夫)
+  const sx = new Float64Array(ZONES.length), sy = new Float64Array(ZONES.length), cn = new Int32Array(ZONES.length);
+  for (let s = 0; s < NS; s++) {
+    const sp = species[spOf[fishAt[s]]]; if (!sp || sp.plush || sp.hue == null) continue;
+    const h = ((sp.hue % 360) + 360) % 360;
+    const z = ZONES.findIndex(([, a, b]) => a < b ? (h >= a && h < b) : (h >= a || h < b)); if (z < 0) continue;
+    sx[z] += Math.cos(slotU[s] * 2 * Math.PI); sy[z] += Math.sin(slotU[s] * 2 * Math.PI); cn[z]++;
+  }
+  zoneU = ZONES.map((_, z) => cn[z] ? ((Math.atan2(sy[z], sx[z]) / (2 * Math.PI)) + 1) % 1 : null);
+}
+function zoneNow(z) { if (!zoneU || zoneU[z] == null) return null; const u = zoneU[z] + flowPhase; return u - Math.floor(u); }
+const inRange = (u) => u != null && u > ZU0 && u < ZU1 - 0.06;
+// from<0 のときは、いま川の真ん中に近い色。そうでなければ from の次の色から順に、川の見える所にいる色
+function pickZone(from) {
+  if (!zoneU) return;
+  let j = -1;
+  if (from < 0) { let bd = 9; for (let z = 0; z < ZONES.length; z++) { const u = zoneNow(z); if (inRange(u) && Math.abs(u - 0.4) < bd) { bd = Math.abs(u - 0.4); j = z; } } }
+  else for (let k = 1; k <= ZONES.length; k++) { const z = (from + k) % ZONES.length; if (inRange(zoneNow(z))) { j = z; break; } }
+  if (j < 0) return;
+  if (zoneI < 0) ucCur = Math.min(ZU1, Math.max(ZU0, zoneNow(j)));
+  zoneI = j; note(ZONES[j][0] + 'のゾーン');
+}
 function setDive(on) {
   diveMode = on;
+  if (diveMode) { zoneI = -1; pickZone(-1); }
   if (!diveMode) { endFocus(); pendingFocus = null; }
   if (diveMode && ev && (ev.type === 3 || ev.type === 2)) endEvent();
   try { localStorage.setItem('rr-dive', diveMode ? '1' : '0'); } catch (e) {}
@@ -1830,7 +1881,7 @@ if (window.APKit) APKit.init({
       for (let i = 0; i < NS; i++) { slotW[i] = rand(0.05, 0.2) * (Math.random() < 0.5 ? -1 : 1); }
       note('NEW RIVERBED');
     } },
-    { label: '🐟', name: 'dive', onClick: () => setDive(!diveMode) },   // 潜りっぱなし(もう一度押すと川の上へ戻る)。次に開いたときも覚えている
+    { label: '🐟', name: 'dive', onClick: () => { if (!diveMode) setDive(true); else pickZone(zoneI); } },   // 潜る。潜っている間に押すと次の色のゾーンへ(川の上へは📖から)。次に開いたときも覚えている
     { label: '📖', name: 'list', onClick: openList },                  // 見どころを今見る・魚を選んで追いかける・元の川に戻す(▶と↻はこの中へ移した)
   ]
 });
