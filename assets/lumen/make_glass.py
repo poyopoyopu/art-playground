@@ -3,6 +3,9 @@
 # 手順: 紋様の明るさ = 光の密度。窓(尖頭アーチ)を通る一様な光を、ポアソン方程式で少しずつ動かして
 #       紋様の密度に合わせる(輸送) → 各点の行き先からスネルの法則で面の傾きを決める → 最小二乗で面を作る
 # 出力: glass.bin (Uint16、6種 × [gx,gy] × GH × GW)、glass.json(スケール)
+# 2026-12-06 段階2: 礼拝堂の壁の窓(下端は床から1.6m)に、斜め上から光が差し込み、窓から4m先の床に紋を結ぶ形に計算し直した。
+#   座標(ガラス基準): x=横、y=下向き、z=部屋の奥へ。窓の中心が原点。床は y=HB+WH/2 の平面
+#   面の傾きは、ガラスの中の光の向き ig と出ていく向き d から、法線 ∝ NG*ig − d(スネルの法則のベクトル形)
 import numpy as np, json, sys
 from PIL import Image, ImageDraw, ImageFilter
 from scipy.fft import dctn, idctn
@@ -98,7 +101,9 @@ SX,SY=GW*2,GH*2
 iu,iv=np.meshgrid((np.arange(SX)+.5)/SX,(np.arange(SY)+.5)/SY)
 U=(iu-.5)*WW;V=(1-iv)*WH
 M=archmask(U,V).ravel()
-FLOOR=2.6;DIST=2.6;NG=1.52
+FLOOR=4.4;HB=1.6;YF=HB+WH/2;ZC=4.4;NG=1.52
+IO=np.array([0,YF,ZC]);IO=IO/np.linalg.norm(IO)   # 外の光の向き(窓の中心→床の紋の中心を、まっすぐ抜ける角度)
+ci=IO[2];k=1-(1/NG)**2*(1-ci*ci);IG=IO/NG+(np.sqrt(k)-ci/NG)*np.array([0,0,1.])  # 平らな外側の面で屈折した、ガラスの中の向き
 out=[];meta=[]
 for pi,fn in enumerate(PATS):
     img=Image.fromarray((fn()*255).astype(np.uint8)).resize((TW,TW),Image.LANCZOS)
@@ -112,20 +117,18 @@ for pi,fn in enumerate(PATS):
         P[:,0]+=st*samp(gx_,P);P[:,1]+=st*samp(gy_,P);P=np.clip(P,0,TW)
     err=np.abs(rho-tgt).mean()
     s=np.stack([U.ravel(),-(V.ravel()-WH/2)],1)                      # ガラス上の点(m)、下向きを+
-    t=(P/TW-.5)*FLOOR
-    d=np.concatenate([t-s,np.full((len(s),1),DIST)],1);d/=np.linalg.norm(d,axis=1,keepdims=True)
-    hx=(d[:,0]/(NG-d[:,2])).reshape(SY,SX);hy=(d[:,1]/(NG-d[:,2])).reshape(SY,SX)
-    # 窓の外の点は使わない。勾配の場を面として整える(回転成分を落とす)
-    X=s[:,0].reshape(SY,SX);Y=s[:,1].reshape(SY,SX);dx=WW/SX;dy=WH/SY
-    ax,bx=np.polyfit(X.ravel()[M],hx.ravel()[M],1);ay,by=np.polyfit(Y.ravel()[M],hy.ravel()[M],1)
-    rx=hx-(ax*X+bx);ry=hy-(ay*Y+by)
-    div=np.gradient(rx,dx,axis=1)+np.gradient(ry,dy,axis=0)
-    # 異方性の格子(dx≈dy)なのでそのままDCTで解く
-    h=poisson(div*dx*dx)+.5*ax*X**2+bx*X+.5*ay*Y**2+by*Y
-    gy2,gx2=np.gradient(h,dy,dx)
+    t=(P/TW-.5)*FLOOR                                                  # 床の上の行き先(横, 奥行き)
+    T3=np.stack([t[:,0],np.full(len(t),YF),ZC+t[:,1]],1)
+    S3=np.stack([s[:,0],s[:,1],np.zeros(len(s))],1)
+    d=T3-S3;d/=np.linalg.norm(d,axis=1,keepdims=True)
+    N=NG*IG[None]-d
+    hx=(-N[:,0]/N[:,2]).reshape(SY,SX);hy=(-N[:,1]/N[:,2]).reshape(SY,SX)
+    # 段階1(光が正面から当たる)では、傾きの場を最小二乗で一枚の面に整えていた。
+    # 段階2の斜めの光では、整えると床の上で平均80cmずれて紋が崩れる(2026-12-06に確認)ので、傾きの場をそのまま使う
+    gx2,gy2=hx,hy
     gx2=zoom(gx2,(GH/SY,GW/SX),order=1);gy2=zoom(gy2,(GH/SY,GW/SX),order=1)
     lo=float(min(gx2.min(),gy2.min()));hi=float(max(gx2.max(),gy2.max()))
     out.append(np.round((np.stack([gx2,gy2])-lo)/(hi-lo)*65535).astype('<u2'))
-    meta.append([lo,hi]);print(fn.__name__,'誤差',round(err,4),'高低差mm',round((h.max()-h.min())*1000),flush=True)
+    meta.append([lo,hi]);print(fn.__name__,'誤差',round(err,4),flush=True)
 np.stack(out).tofile('glass.bin')
-json.dump({'W':GW,'H':GH,'n':len(PATS),'names':[f.__name__ for f in PATS],'range':meta,'glassW':WW,'glassH':WH,'dist':DIST,'floor':FLOOR,'ng':NG},open('glass.json','w'))
+json.dump({'W':GW,'H':GH,'n':len(PATS),'names':[f.__name__ for f in PATS],'range':meta,'glassW':WW,'glassH':WH,'floor':FLOOR,'hb':HB,'yf':YF,'zc':ZC,'ng':NG,'io':IO.tolist()},open('glass.json','w'))

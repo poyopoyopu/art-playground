@@ -4,16 +4,22 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>LUMEN — 透明なガラスが、光だけで床に紋を描く</title>
-<!-- LUMEN(光の紋) — クロちゃん(Claude)作。2026-12-06 段階1「床だけの動作版」(真上から床を見る)
+<!-- LUMEN(光の紋) — クロちゃん(Claude)作。
+     2026-12-06 段階1「床だけの動作版」(真上から床を見る) → 同日 段階2「礼拝堂に組み込む」
      SUN WRITの作り直し。おっちゃん「絵は要らないから美しい模様とかにすれば？」
      法則: 透明なガラスが光を曲げて集めるだけで、床に紋様を描く。インクも色の絵も無い。
-     ・窓(尖頭アーチ)いっぱいの透明なガラス。面のうねりは、床に結びたい紋様から逆算してある(コースティクス設計)
+     ・闇の礼拝堂。正面の壁に尖頭アーチの窓があり、窓いっぱいに透明なガラスが入っている
+     ・斜め上から差す光が窓を抜け、4m先の床に紋を結ぶ。ガラスの面のうねりは、その紋から逆算してある(コースティクス設計)
        計算は assets/lumen/make_glass.py(輸送→スネルの法則→面)。結果の面の傾きを glass.bin に6種
-     ・この画面は、光の粒を毎フレーム数十万本、本当に屈折させて床に積んでいる(赤・緑・青で屈折率が違うので縁が虹色)
+     ・床の紋は、光の粒を毎フレーム数十万本、本当に屈折させて床に積んでいる(赤・緑・青で屈折率が違うので縁が虹色)
+     ・窓のガラスは、見る角度で光源が透けたところだけ光る(ガラスのうねりが光の筋になって見える)
+     ・光の筋は窓から床へ、窓の形から紋の円へ移り変わる。筋の中を塵が漂い、床に近いほど紋の線をなぞって光る
+     ・建物は闇に沈み、床に落ちた光の照り返しが当たる所だけ、石積みの線と点が虹色に浮かぶ
      ・毎分0秒、ガラスが次の形にゆっくり溶け変わる。途中で光の網がほどけ、次の紋様に結び直す
        紋様は分で決まる(同じ時刻なら誰が見ても同じ紋)
      ・光はほんの少し呼吸して揺れる。なぞると光の角度が傾いて紋様が流れ、離すと戻る
-     確認用: ?fast=1 で12秒ごとに溶け変わり、?p=0〜5 で紋様を固定、?n=1〜3 で光の粒の数を固定、?tint=0 でガラスの色なし
+     確認用: ?fast=1 で12秒ごとに溶け変わり、?p=0〜5 で紋様を固定、?q=0〜5 で画質を固定、?tint=0 でガラスの色なし、
+             ?top=1 で段階1と同じ真上からの床だけの表示、?cam=x,y,z,tx,ty,tz でカメラ固定
      WebGL2・音なし・Wake Lock・録画用にpreserveDrawingBuffer -->
 <script src="../ap-kit.js"></script>
 <style>
@@ -41,7 +47,8 @@ canvas{display:block;width:100vw;height:100vh;height:100dvh;touch-action:none}
 (function(){
 'use strict';
 const Q=new URLSearchParams(location.search),FAST=Q.get('fast')==='1',PFIX=Q.has('p')?parseInt(Q.get('p'),10):null,
-  NFIX=Q.has('n')?parseInt(Q.get('n'),10):0,TINT=Q.get('tint')==='0'?0:1;
+  QFIX=Q.has('q')?parseInt(Q.get('q'),10):null,TINT=Q.get('tint')==='0'?0:1,TOP=Q.get('top')==='1',
+  CAMFIX=Q.get('cam')?Q.get('cam').split(',').map(Number):null;
 const cv=document.getElementById('cv');
 const gl=cv.getContext('webgl2',{antialias:false,alpha:false,depth:false,preserveDrawingBuffer:true,powerPreference:'high-performance'});
 function err(s){const e=document.getElementById('err');e.textContent=s;e.style.display='flex';document.getElementById('load').classList.add('off');}
@@ -49,45 +56,75 @@ if(!gl){err('この端末では WebGL2 が使えないみたい。');return;}
 const FLOAT=!!gl.getExtension('EXT_color_buffer_float');
 gl.getExtension('EXT_float_blend');
 
-// ---------- 光の粒: ガラスの1点で屈折して、床のどこに落ちるか ----------
-const RAY_VS=`#version 300 es
+// ---------- 共通: ガラスの面、窓の形、床の光、光の筋 ----------
+// 座標は2つ。ガラス座標 = (横, 下向き, 部屋の奥へ)、窓の中心が原点。
+//             世界座標   = (横, 上向き, 部屋の奥へ)、窓の壁の床の中央が原点。窓の下端は床から HB、中心の高さ = uGeo.z
+const COMMON=`
 precision highp float;precision highp sampler2DArray;
-uniform sampler2DArray uG;uniform ivec2 uN;uniform vec2 uGS;   // 光の粒の格子、ガラスの格子(W,H)
-uniform float uA,uB,uMix,uRip,uT,uSeed,uEta,uView;uniform vec2 uTilt;
-uniform vec4 uGeo;   // ガラス幅, 高さ, 床までの距離, 床の幅
-out float vI;
-float h(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
-vec2 fetch(float L,vec2 uv){ // 手で双線形補間(RG32Fはフィルタできない端末があるため)
+uniform sampler2DArray uG;uniform sampler2D uF;uniform vec2 uGS;
+uniform float uA,uB,uMix,uRip,uT,uFR,uFloor;
+uniform vec4 uGeo;   // ガラス幅, 高さ, 窓の中心の高さ(=ガラス座標での床), 紋の中心の奥行き
+const float HB=1.6;
+vec2 fetchG(float L,vec2 uv){ // 手で双線形補間(RG32Fはフィルタできない端末があるため)
   vec2 f=uv*uGS-.5;ivec2 i=ivec2(floor(f));f-=floor(f);ivec2 m=ivec2(uGS)-1;
   vec2 a=texelFetch(uG,ivec3(clamp(i,ivec2(0),m),int(L)),0).rg,b=texelFetch(uG,ivec3(clamp(i+ivec2(1,0),ivec2(0),m),int(L)),0).rg;
   vec2 c=texelFetch(uG,ivec3(clamp(i+ivec2(0,1),ivec2(0),m),int(L)),0).rg,d=texelFetch(uG,ivec3(clamp(i+ivec2(1,1),ivec2(0),m),int(L)),0).rg;
   return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);}
-bool inArch(float u,float v){ // u:横 v:下から(m)
+vec2 glassG(vec2 uv){ // ガラスの面の傾き(uvは上が0)。溶け変わる途中は大きくうねる
+  vec2 g=mix(fetchG(uA,uv),fetchG(uB,uv),uMix);
+  vec2 s=vec2((uv.x-.5)*uGeo.x,(uv.y-.5)*uGeo.y);
+  float k1=7.3,k2=11.1,k3=5.2;
+  g+=uRip*vec2(k1*cos(k1*s.x+2.1*s.y+uT*.7)+ .6*k2*cos(k2*(s.x*.6+s.y*.8)-uT*.5)+.8*k3*.3*cos(k3*(s.x*.3-s.y)+uT*.9),
+               2.1*cos(k1*s.x+2.1*s.y+uT*.7)+ .6*k2*.8*cos(k2*(s.x*.6+s.y*.8)-uT*.5)-.8*k3*cos(k3*(s.x*.3-s.y)+uT*.9))*.1;
+  return g;}
+float archSD(float u,float v){ // 窓の形までの距離(m、内側が負)。u:横 v:窓の下端から上へ
   const float HW=.8,RISE=1.05;float YS=uGeo.y-RISE*1.2;float R=(HW*HW+RISE*RISE)/(2.*HW);
-  if(v<YS)return abs(u)<HW;
-  return length(vec2(u-(HW-R),v-YS))<R&&length(vec2(u-(R-HW),v-YS))<R;}
+  float d=-v;
+  if(v<YS)d=max(d,abs(u)-HW);
+  else d=max(d,max(length(vec2(u-(HW-R),v-YS))-R,length(vec2(u-(R-HW),v-YS))-R));
+  return d;}
+vec3 floorRaw(vec2 xz,float lod){
+  vec2 uv=vec2(xz.x,xz.y-uGeo.w)/uFR*.5+.5;
+  if(any(lessThan(uv,vec2(0)))||any(greaterThan(uv,vec2(1))))return vec3(0);
+  return textureLod(uF,uv,lod).rgb;}
+// 光の束: 窓(λ=0)から床の紋(λ=1)へ。断面を窓の形から円へなめらかに変える(本物の光線の束の近似)
+vec3 shaftAt(vec3 P,out float lam){
+  vec3 C0=vec3(0,uGeo.z,0),F0=vec3(0,0,uGeo.w),a=F0-C0;float L=length(a);vec3 A=a/L;
+  lam=dot(P-C0,A)/L;if(lam<0.||lam>1.)return vec3(0);
+  vec3 ey=vec3(0,-A.z,A.y);           // 束の断面の「上」
+  vec3 q3=P-C0-A*(lam*L);vec2 q=vec2(q3.x,dot(q3,ey));
+  float R=uFloor*.5;
+  vec2 sz=mix(vec2(.8,uGeo.y*.5*ey.y),vec2(R,R*ey.z),lam);vec2 qn=q/sz;
+  float ar=archSD(qn.x*.8,(qn.y+1.)*uGeo.y*.5),ci=length(qn)-1.;
+  float m=mix(smoothstep(.06,-.06,ar),smoothstep(.12,-.12,ci),smoothstep(.15,.9,lam));
+  if(m<=0.)return vec3(0);
+  vec3 fl=floorRaw(vec2(qn.x*R,uGeo.w+qn.y*R),1.5);
+  vec3 av=floorRaw(vec2(0,uGeo.w),7.);
+  float w=pow(lam,.8);
+  return m*mix(av*.4,fl*1.3,w);}   // 床に近いほど、紋の線が光の幕になって立ち上がる
+`;
+const RAY_VS=`#version 300 es
+${COMMON}
+uniform ivec2 uN;uniform float uSeed,uEta;uniform vec3 uIo;
+out float vI;
+float h(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 void main(){
   int id=gl_VertexID;ivec2 ij=ivec2(id%uN.x,id/uN.x);
   vec2 j=vec2(h(vec2(ij)+uSeed),h(vec2(ij)*1.37+uSeed+7.1));
   vec2 uv=(vec2(ij)+j)/vec2(uN);                     // ガラス上(0..1、上が0)
   float U=(uv.x-.5)*uGeo.x,V=(1.-uv.y)*uGeo.y;
   vI=1.;gl_PointSize=1.;
-  if(!inArch(U,V)){gl_Position=vec4(9,9,9,1);return;}
-  vec2 g=mix(fetch(uA,uv),fetch(uB,uv),uMix);
-  // 溶け変わる途中は、ガラスが大きくうねる(本物の面の変形として傾きに足す)
-  vec2 s=vec2(U,-(V-uGeo.y*.5));
-  float k1=7.3,k2=11.1,k3=5.2;
-  g+=uRip*vec2(k1*cos(k1*s.x+2.1*s.y+uT*.7)+ .6*k2*cos(k2*(s.x*.6+s.y*.8)-uT*.5)+.8*k3*.3*cos(k3*(s.x*.3-s.y)+uT*.9),
-               2.1*cos(k1*s.x+2.1*s.y+uT*.7)+ .6*k2*.8*cos(k2*(s.x*.6+s.y*.8)-uT*.5)-.8*k3*cos(k3*(s.x*.3-s.y)+uT*.9))*.1;
-  // 外の光(傾き)→平らな裏面でガラスへ入る→うねった表面で空気へ出る
-  vec3 io=normalize(vec3(uTilt,1.));
-  vec3 ig=refract(io,vec3(0,0,-1),1./uEta);
+  if(archSD(U,V)>0.){gl_Position=vec4(9,9,9,1);return;}
+  vec2 g=glassG(uv);
+  // 外の光 → 平らな外側の面でガラスへ入る → うねった内側の面で空気へ出る → 床へ
+  vec3 ig=refract(uIo,vec3(0,0,-1),1./uEta);
   vec3 N=normalize(vec3(-g,1.));
   vec3 d=refract(ig,-N,uEta);
-  if(dot(d,d)<.5||d.z<.05){gl_Position=vec4(9,9,9,1);return;}
-  vec2 p=s+d.xy/d.z*uGeo.z;
-  vec2 c=p/(uGeo.w*.5*uView);
-  gl_Position=vec4(c.x,-c.y,0,1);
+  if(dot(d,d)<.5||d.y<.02){gl_Position=vec4(9,9,9,1);return;}
+  vec2 s=vec2(U,(uv.y-.5)*uGeo.y);
+  float tt=(uGeo.z-s.y)/d.y;
+  vec2 p=vec2(s.x+d.x*tt,d.z*tt);                    // 床の上(横, 奥行き)
+  gl_Position=vec4(p.x/uFR,(p.y-uGeo.w)/uFR,0,1);
 }`;
 const RAY_FS=`#version 300 es
 precision highp float;uniform vec3 uCol;uniform float uI;in float vI;out vec4 o;
@@ -98,27 +135,190 @@ void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-
 const ACC_FS=`#version 300 es
 precision highp float;uniform sampler2D uNew,uOld;uniform float uK;uniform vec2 uS;out vec4 o;
 void main(){vec2 uv=gl_FragCoord.xy/uS;o=vec4(mix(texture(uOld,uv).rgb,texture(uNew,uv).rgb,uK),1.);}`;
+
+// ---------- 礼拝堂 ----------
+const SCENE_FS=`#version 300 es
+${COMMON}
+uniform vec2 uRes;uniform vec3 uCam,uFw,uRt,uUp,uIo;uniform float uFoc,uExp,uTint,uFrame,uHaze;
+out vec4 o;
+const float RW=3.6,HS=5.6,HC=7.6,PI=3.14159265;   // 横の壁(±RW)、壁の上端、棟の高さ
+vec3 hue(float h){return clamp(abs(fract(h+vec3(0.,2./3.,1./3.))*6.-3.)-1.,0.,1.);}
+float hs(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+// 床の光(段階1の見せ方と同じ: 紋の線だけを光らせ、まわりに淡いにじみ)
+vec3 floorCol(vec2 xz){
+  vec2 uv=vec2(xz.x,xz.y-uGeo.w)/uFR*.5+.5;
+  if(any(lessThan(uv,vec2(0)))||any(greaterThan(uv,vec2(1))))return vec3(0);
+  vec3 c=texture(uF,uv).rgb*.5;
+  vec3 gw=(textureLod(uF,uv,2.5).rgb*.5+textureLod(uF,uv,4.5).rgb*.6+textureLod(uF,uv,6.).rgb*.5)*.5;
+  vec2 q=vec2(xz.x,xz.y-uGeo.w)/(uFloor*1.08);
+  float r=length(q),a=atan(q.y,q.x);
+  vec3 tn=mix(vec3(1),hue(a/PI+r*1.6+uT*.004)*.75+.35,uTint*.35*smoothstep(.02,.25,r));
+  float l=dot(c,vec3(.33));c*=smoothstep(.12,.45,l);   // 紋の外のうっすらした光は闇に沈める
+  c=(c+gw*.22)*tn;
+  return c*(1.-smoothstep(.36,.47,r));}
+// 照り返し: 床に落ちた光が、まわりの壁や天井をうっすら照らす
+vec3 bounce(vec3 P,vec3 n){
+  vec3 F0=vec3(0,0,uGeo.w),v=F0-P;float d2=dot(v,v);
+  vec3 av=textureLod(uF,vec2(.5),7.5).rgb;
+  return av*max(.12,dot(n,normalize(v)))*9./(1.+d2*.7)+floorRaw(P.xz,6.5)*exp(-P.y*.8)*.35;}
+// 髪の毛ほどの線(画素の大きさpxで太さを決める)
+float hair(float x,float sp,float px,float w){
+  float d=abs(fract(x/sp+.5)-.5)*sp;
+  return (1.-smoothstep(w*px,(w+1.2)*px,d))*smoothstep(sp*.45,sp*.12,px);}
+float dots(vec2 w,float cell,float px,float p){
+  vec2 id=floor(w/cell),f=w/cell-id;float h=hs(id+31.7);
+  if(h>p)return 0.;
+  vec2 c=.2+.6*vec2(hs(id+3.1),hs(id+8.7));
+  float d=length(f-c)*cell;
+  return (1.-smoothstep(.4*px,1.5*px,d))*(.35+.65*hs(id+5.3))*smoothstep(cell*.6,cell*.15,px);}
+// 窓のガラス越しに外を見る。外は夜空で、光源は月。ガラスのうねりで星空がゆがんで見え、透明なガラスの形が分かる
+// (赤・緑・青で屈折率が違うので、月の光の縁は虹色)
+float stars(vec2 a,float px){
+  float s=0.;
+  for(int k=0;k<2;k++){
+    float cell=k==0?.035:.013;vec2 id=floor(a/cell),f=a/cell-id;float h=hs(id+float(k)*17.3);
+    if(h<(k==0?.3:.07)){
+      vec2 c=.15+.7*vec2(hs(id+3.1),hs(id+8.7));float d=length(f-c)*cell;
+      float b=pow(hs(id+5.3),3.)*(k==0?1.:.45)*(.75+.25*sin(uT*(1.+3.*h)+h*60.));
+      s+=b*(1.-smoothstep(.5*px,2.*px,d))*min(1.,1.6*px/max(px,.0006));}}
+  return s;}
+vec3 windowLook(vec3 rd,vec3 P){
+  vec2 uv=vec2(P.x/uGeo.x+.5,1.-(P.y-HB)/uGeo.y);
+  vec2 g=glassG(uv);vec3 N=normalize(vec3(-g,1.));
+  vec3 e=vec3(rd.x,-rd.y,rd.z),c=vec3(0),eG=vec3(0,0,-1);
+  vec3 ET=vec3(1.515,1.52,1.525);
+  for(int i=0;i<3;i++){
+    vec3 ei=refract(e,N,1./ET[i]);if(dot(ei,ei)<.5)continue;
+    vec3 eo=refract(ei,vec3(0,0,1),ET[i]);if(dot(eo,eo)<.5)continue;
+    if(i==1)eG=eo;
+    float k=dot(eo,-uIo);
+    c[i]=smoothstep(.99982,.99992,k)*3.+exp((k-1.)*300.)*.25+exp((k-1.)*12.)*.05;}
+  // 夜空(地平に近いほど少し明るい紺)と星
+  vec2 a=eG.xy/max(.05,-eG.z);
+  float px=max(fwidth(a.x),fwidth(a.y));
+  c+=mix(vec3(.004,.007,.016),vec3(.010,.014,.026),smoothstep(-.2,.6,a.y))*1.4;
+  c+=vec3(.75,.82,1.)*stars(a,px)*.8;
+  return c;}
+vec3 lines3(vec3 P,vec3 n,vec2 w,float px,float kind){
+  // kind 0:横の壁 1:正面の壁 2:天井 3:床
+  vec3 B=bounce(P,n);
+  float L=0.,D=0.;
+  if(kind<.5){
+    float row=floor(w.y/.6);
+    L=max(hair(w.y,.6,px,.5),hair(w.x+row*.6,1.2,px,.4)*step(P.y,HS-.05)*.7);
+    float pz=abs(fract((w.x-.5)/3.+.5)-.5)*3.;  // 柱(3mごと)
+    L=max(L*mix(1.,.3,step(pz,.32)),max(hair(pz-.3,100.,px,.6),hair(pz-.18,100.,px,.5))*1.4);
+    L=max(L,hair(w.y-HS,100.,px,.8)*1.5);
+    D=dots(w,.16,px,.32);
+    L*=.55;D*=.6;   // 横の壁は控えめに(正面の窓と床の紋を主役に)
+  }else if(kind<1.5){
+    float sd=archSD(P.x,P.y-HB);
+    float fr=max(max(hair(sd-.04,100.,px,.7)*2.2,hair(sd-.16,100.,px,.5)*1.4),hair(sd-.34,100.,px,.4)*.9);
+    float row=floor(w.y/.6);
+    L=max(hair(w.y,.6,px,.5),hair(w.x+row*.6,1.2,px,.4)*.7)*smoothstep(.36,.5,sd);
+    L=max(L,fr);
+    D=dots(w,.16,px,.32)*smoothstep(.3,.5,sd);
+  }else if(kind<2.5){
+    L=max(hair(w.x-.5,3.,px,.7)*1.4,hair(w.y,.9,px,.4)*.6);
+    D=dots(w,.2,px,.25);
+  }else{
+    L=max(hair(w.x,1.,px,.4),hair(w.y,1.,px,.4))*.18;
+    D=dots(w,.22,px,.12)*.4;
+  }
+  vec3 ir=hue(.58+.18*sin(P.z*.31+P.y*.23)+.12*sin(P.x*.7-P.y*.17))*.8+.25;
+  return B*(.02+ir*(L*.6+D*1.));}
+void main(){
+  vec2 p=(gl_FragCoord.xy-.5*uRes)/uRes.y*2.;
+  vec3 ro=uCam,rd=normalize(uFw*uFoc+uRt*p.x+uUp*p.y);
+  float pxa=2./uRes.y/uFoc;  // 画素1つの角度
+  // いちばん手前の面
+  float t=1e9;int kind=-1;vec3 n=vec3(0);
+  if(rd.y<0.){float tt=-ro.y/rd.y;if(tt<t){t=tt;kind=3;n=vec3(0,1,0);}}
+  if(rd.z<0.){float tt=-ro.z/rd.z;if(tt<t){t=tt;kind=1;n=vec3(0,0,1);}}
+  if(abs(rd.x)>1e-4){float tt=(sign(rd.x)*RW-ro.x)/rd.x;if(tt>0.&&tt<t){vec3 P=ro+rd*tt;if(P.y<HS){t=tt;kind=0;n=vec3(-sign(rd.x),0,0);}}}
+  float sl=(HC-HS)/RW;
+  for(int s=-1;s<=1;s+=2){ // 天井(切妻の2枚)
+    float fs=float(s);float den=rd.y+sl*fs*rd.x;
+    if(abs(den)>1e-4){float tt=(HC-ro.y-sl*fs*ro.x)/den;vec3 P=ro+rd*tt;
+      if(tt>0.&&tt<t&&P.x*fs>=0.&&P.y>=HS-.01){t=tt;kind=2;n=normalize(vec3(-sl*fs,-1,0));}}}
+  vec3 P=ro+rd*t,c=vec3(0);
+  float px=t*pxa/max(.08,abs(dot(n,rd)));
+  if(kind==3){
+    c=floorCol(P.xz);
+    c+=lines3(P,n,P.xz,px,3.);
+    // 黒く磨いた床: 窓が映り込む
+    vec3 r=reflect(rd,n);
+    if(r.z<0.){float tr=-P.z/r.z;vec3 W=P+r*tr;
+      if(archSD(W.x,W.y-HB)<0.){float fz=.04+.6*pow(1.-max(0.,-dot(rd,n)),5.);c+=windowLook(r,W)*fz;}}
+  }else if(kind==1){
+    if(archSD(P.x,P.y-HB)<0.)c=windowLook(rd,P);
+    else c=lines3(P,n,P.xy,px,1.);
+  }else if(kind==0){
+    c=lines3(P,n,vec2(P.z,P.y),px,0.);
+  }else if(kind==2){
+    c=lines3(P,n,vec2(P.z,length(P.xy-vec2(0,HC))),px,2.);
+  }
+  // 光の筋(塵の舞う空気)。窓から床の紋までの箱の中だけ数える
+  vec3 bmin=vec3(-2.4,0,0),bmax=vec3(2.4,uGeo.z+uGeo.y*.5+.1,uGeo.w+uFloor*.6);
+  vec3 i0=(bmin-ro)/rd,i1=(bmax-ro)/rd,tn=min(i0,i1),tx=max(i0,i1);
+  float a0=max(max(tn.x,tn.y),max(tn.z,0.)),a1=min(min(tx.x,tx.y),min(tx.z,t));
+  if(a1>a0){
+    const int NS=22;float dl=(a1-a0)/float(NS);
+    float jt=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))+uFrame*.61803);
+    vec3 acc=vec3(0);float lam;
+    for(int i=0;i<NS;i++){vec3 X=ro+rd*(a0+(float(i)+jt)*dl);acc+=shaftAt(X,lam);}
+    c+=acc*dl*uHaze;
+  }
+  c=1.-exp(-c*uExp);
+  c=pow(c,vec3(.85));
+  vec2 v=gl_FragCoord.xy/uRes-.5;c*=1.-.4*dot(v,v);
+  c+=(hs(gl_FragCoord.xy+fract(uT)*91.)-.5)*.008;
+  o=vec4(c,1.);}`;
+// 光の筋の中を漂う塵
+const DUST_VS=`#version 300 es
+${COMMON}
+uniform vec3 uCam,uFw,uRt,uUp;uniform float uFoc,uAsp,uPx,uDust;
+out vec3 vC;
+float hh(float n){return fract(sin(n*12.9898+4.1)*43758.5453);}
+void main(){
+  float id=float(gl_VertexID);
+  float h1=hh(id),h2=hh(id+.31),h3=hh(id+.57),h4=hh(id+.83);
+  vec3 C0=vec3(0,uGeo.z,0),F0=vec3(0,0,uGeo.w),a=F0-C0;float L=length(a);vec3 A=a/L,ey=vec3(0,-A.z,A.y);
+  float lam=fract(h1+uT*.004*(.5+h2));
+  vec2 qn=sqrt(h2)*1.15*vec2(cos(6.2832*h3),sin(6.2832*h3));
+  qn+=.06*vec2(sin(uT*.07+h4*9.),cos(uT*.06+h1*7.));
+  float R=uFloor*.5;vec2 sz=mix(vec2(.8,uGeo.y*.5*ey.y),vec2(R,R*ey.z),lam);
+  vec3 P=C0+A*(lam*L)+vec3(1,0,0)*qn.x*sz.x+ey*qn.y*sz.y;
+  float l2;vec3 sh=shaftAt(P,l2);
+  float tw=.35+.65*pow(.5+.5*sin(uT*(.5+h3*1.9)+h4*40.),3.);
+  vec3 v=P-uCam;float z=dot(v,uFw);
+  if(z<.3||dot(sh,sh)<1e-6){gl_Position=vec4(9,9,9,1);return;}
+  gl_Position=vec4(dot(v,uRt)/z*uFoc/uAsp,dot(v,uUp)/z*uFoc,0,1);
+  gl_PointSize=clamp(uPx*.012/z*(.6+h4),1.,3.2);
+  vC=sh*tw*uDust*(.4+.6*h2);
+}`;
+const DUST_FS=`#version 300 es
+precision highp float;in vec3 vC;out vec4 o;
+void main(){float r=length(gl_PointCoord-.5);o=vec4(vC*smoothstep(.5,.05,r),1.);}`;
+// 段階1と同じ、真上から床だけを見る表示(?top=1)
 const SHOW_FS=`#version 300 es
-precision highp float;uniform sampler2D uF;uniform vec2 uRes;uniform float uExp,uTint,uT;out vec4 o;
+precision highp float;uniform sampler2D uF;uniform vec2 uRes;uniform float uExp,uTint,uT,uSc;out vec4 o;
 vec3 hue(float h){return clamp(abs(fract(h+vec3(0.,2./3.,1./3.))*6.-3.)-1.,0.,1.);}
 float hs(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
 void main(){
   vec2 px=gl_FragCoord.xy;float s=min(uRes.x,uRes.y)*1.04;
-  vec2 q=(px-.5*uRes)/s;vec2 uv=q+.5;
+  vec2 q=(px-.5*uRes)/s;vec2 uv=q*uSc+.5;
   vec3 c=vec3(0);
-  if(all(greaterThan(uv,vec2(-.2)))&&all(lessThan(uv,vec2(1.2)))){
+  if(all(greaterThan(uv,vec2(0)))&&all(lessThan(uv,vec2(1)))){
     c=texture(uF,uv).rgb;
     vec3 gw=textureLod(uF,uv,2.5).rgb*.5+textureLod(uF,uv,4.5).rgb*.6+textureLod(uF,uv,6.).rgb*.5;
-    // ガラスに薄く色が付いている前提(?tint=0で無色)。角度で虹、中心ほど白
     float r=length(q),a=atan(q.y,q.x);
     vec3 tn=mix(vec3(1),hue(a/3.14159+r*1.6+uT*.004)*.75+.35,uTint*.75*smoothstep(.02,.25,r));
-    // 床の地の明るさ(紋様の外のうっすらした光)を落として、紋様の線だけを光らせる
     float l=dot(c,vec3(.33));c*=smoothstep(.04,.3,l);
     c=(c+gw*.3)*tn;
-    c*=1.-smoothstep(.40,.53,r);   // 光の溜まりは丸く(窓の上端の光はここで闇に沈める)
+    c*=1.-smoothstep(.42,.56,r);
   }
-  c=1.-exp(-c*uExp);
-  c=pow(c,vec3(.85));
+  c=1.-exp(-c*uExp);c=pow(c,vec3(.85));
   vec2 v=px/uRes-.5;c*=1.-.35*dot(v,v);
   c+=(hs(px+fract(uT)*91.)-.5)*.01;
   o=vec4(c,1.);}`;
@@ -129,7 +329,7 @@ function prog(vs,fs){const p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_S
   const u={},n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);
   for(let i=0;i<n;i++){const a=gl.getActiveUniform(p,i);u[a.name.replace('[0]','')]=gl.getUniformLocation(p,a.name);}return {p,u};}
 
-const FS_=1024; // 床の解像度
+const FS_=1024,FR=3.2; // 床の光のテクスチャの解像度と、覆う半径(m)
 function tex(w,h,mip){const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
   const L=mip?Math.floor(Math.log2(Math.max(w,h)))+1:1;
   gl.texStorage2D(gl.TEXTURE_2D,L,FLOAT?gl.RGBA16F:gl.RGBA8,w,h);
@@ -138,15 +338,16 @@ function tex(w,h,mip){const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t)
   const f=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,f);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);
   return {t,f};}
 let P,J,RAW,FL,AC,cur=0,W=0,H=0;
-function resize(){const d=Math.min(devicePixelRatio||1,2);W=Math.round(innerWidth*d);H=Math.round(innerHeight*d);cv.width=W;cv.height=H;}
-addEventListener('resize',resize);
 
-// 光の粒の数(重ければ減らす)
-const LV=[[256,512],[384,768],[512,1024],[704,1408]];
-let lv=NFIX?Math.max(0,Math.min(3,NFIX)):2,fa=0,fn=0,ft=0;
-function adapt(dt){if(NFIX)return;fa+=dt;fn++;if(performance.now()-ft<2000)return;
+// 画質(重ければ下げる): [光の粒の格子, 描画解像度の倍率, 塵の数]
+const QL=[[[256,512],.42,1500],[[320,640],.5,2000],[[384,768],.6,2500],[[448,896],.7,3000],[[512,1024],.82,3500],[[640,1280],.95,4000]];
+let ql=QFIX!=null?Math.max(0,Math.min(5,QFIX)):3,fa=0,fn=0,ft=0;
+function resize(){const d=Math.min(devicePixelRatio||1,2)*(TOP?1:QL[ql][1]);W=Math.round(innerWidth*d);H=Math.round(innerHeight*d);cv.width=W;cv.height=H;}
+addEventListener('resize',resize);
+function adapt(dt){if(QFIX!=null)return;fa+=dt;fn++;if(performance.now()-ft<2500)return;
   const ms=fa/fn;fa=0;fn=0;ft=performance.now();
-  if(ms>30&&lv>0)lv--;else if(ms<15&&lv<3)lv++;}
+  const o=ql;if(ms>30&&ql>0)ql--;else if(ms<17&&ql<5)ql++;
+  if(o!==ql)resize();}
 
 // ---------- 時間: 毎分、次のガラスへ ----------
 const NP=6,TR=FAST?5:14,PER=FAST?12:60;
@@ -172,26 +373,44 @@ cv.addEventListener('pointerup',endDrag);cv.addEventListener('pointercancel',end
 let wake=null;async function keepAwake(){try{if('wakeLock' in navigator&&document.visibilityState==='visible')wake=await navigator.wakeLock.request('screen');}catch(e){}}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')keepAwake();});keepAwake();
 
-const WL=[[1.512,[1,.12,.04]],[1.52,[.12,1,.18]],[1.528,[.06,.2,1]]];
+// ---------- カメラ ----------
+function norm(v){const l=Math.hypot(...v);return v.map(x=>x/l);}
+function cross(a,b){return [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];}
+function camera(t){
+  const asp=W/H;
+  let eye,tgt;
+  if(CAMFIX){eye=CAMFIX.slice(0,3);tgt=CAMFIX.slice(3,6);}
+  else{ // 縦長の画面ほど少し引いて、床の紋が横に収まるように
+    const back=asp<.75?0:asp<1.2?.6:1.8;
+    eye=[.22*Math.sin(t*.043),3.0+.08*Math.sin(t*.031),10.6+back+.12*Math.sin(t*.027)];tgt=[0,1.3,2.8];}
+  const fw=norm([tgt[0]-eye[0],tgt[1]-eye[1],tgt[2]-eye[2]]),rt=norm(cross(fw,[0,1,0])),up=cross(rt,fw);
+  const fov=asp<.75?68:asp<1.2?58:50;
+  return {eye,fw,rt,up,foc:1/Math.tan(fov*Math.PI/360),asp};}
+
+const WL=[[1.515,[1,.12,.04]],[1.52,[.12,1,.18]],[1.525,[.06,.2,1]]];
 let t0=0,last=0,frame=0;
+function setGlass(u,st,t){
+  gl.uniform1i(u.uG,0);gl.uniform1i(u.uF,1);
+  gl.uniform2f(u.uGS,J.W,J.H);gl.uniform1f(u.uA,st.a);gl.uniform1f(u.uB,st.b);gl.uniform1f(u.uMix,st.m);gl.uniform1f(u.uRip,st.r*.9);
+  gl.uniform1f(u.uT,t);gl.uniform1f(u.uFR,FR);gl.uniform1f(u.uFloor,J.floor);
+  gl.uniform4f(u.uGeo,J.glassW,J.glassH,J.yf,J.zc);}
 function loop(now){
   const dt=Math.min(100,now-last);last=now;if(frame>5)adapt(dt);
   const t=(now-t0)/1000;
   if(!drag&&now-lastTouch>1500){tiltT[0]*=.95;tiltT[1]*=.95;}
   tilt[0]+=(tiltT[0]-tilt[0])*.08;tilt[1]+=(tiltT[1]-tilt[1])*.08;
   const st=stateAt();
-  // 光の呼吸(ほんの少しの揺れ)
+  // 光の呼吸(ほんの少しの揺れ)。外の光の向き(ガラス座標)
   const bx=tilt[0]+.004*Math.sin(t*.37)+.002*Math.sin(t*1.13),by=tilt[1]+.003*Math.cos(t*.29)+.0015*Math.sin(t*.91);
-  const [nx,ny]=LV[lv],NR=nx*ny;
+  const io=norm([J.io[0]+bx,J.io[1]+by,J.io[2]]);
+  const [nx,ny]=QL[ql][0],NR=nx*ny;
   // 1) 床に光を積む
+  gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,AC[cur].t);
+  gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D_ARRAY,P.gtex);
   gl.bindFramebuffer(gl.FRAMEBUFFER,FL.f);gl.viewport(0,0,FS_,FS_);gl.clearColor(0,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT);
   gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);
-  const u=P.ray.u;gl.useProgram(P.ray.p);
-  gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D_ARRAY,P.gtex);gl.uniform1i(u.uG,0);
-  gl.uniform2i(u.uN,nx,ny);gl.uniform2f(u.uGS,J.W,J.H);
-  gl.uniform1f(u.uA,st.a);gl.uniform1f(u.uB,st.b);gl.uniform1f(u.uMix,st.m);gl.uniform1f(u.uRip,st.r*.9);
-  gl.uniform1f(u.uT,t);gl.uniform1f(u.uSeed,(frame%251)*1.618);gl.uniform1f(u.uView,1.08);
-  gl.uniform2f(u.uTilt,bx,by);gl.uniform4f(u.uGeo,J.glassW,J.glassH,J.dist,J.floor);
+  let u=P.ray.u;gl.useProgram(P.ray.p);setGlass(u,st,t);
+  gl.uniform2i(u.uN,nx,ny);gl.uniform1f(u.uSeed,(frame%251)*1.618);gl.uniform3f(u.uIo,...io);
   const I=FLOAT?(FS_*FS_)/(NR*.86)*.16:.03;
   for(const [eta,c] of WL){gl.uniform1f(u.uEta,eta);gl.uniform3f(u.uCol,...c);gl.uniform1f(u.uI,I);gl.drawArrays(gl.POINTS,0,NR);}
   gl.disable(gl.BLEND);
@@ -203,13 +422,31 @@ function loop(now){
   gl.uniform1f(P.acc.u.uK,frame<2?1:.4);gl.uniform2f(P.acc.u.uS,FS_,FS_);gl.drawArrays(gl.TRIANGLES,0,3);
   gl.bindTexture(gl.TEXTURE_2D,A.t);gl.generateMipmap(gl.TEXTURE_2D);
   // 3) 画面へ
-  gl.useProgram(P.show.p);gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,W,H);
-  gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,A.t);gl.uniform1i(P.show.u.uF,0);
-  gl.uniform2f(P.show.u.uRes,W,H);gl.uniform1f(P.show.u.uExp,1.3);gl.uniform1f(P.show.u.uTint,TINT);gl.uniform1f(P.show.u.uT,t);
-  gl.drawArrays(gl.TRIANGLES,0,3);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,W,H);
+  gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,A.t);
+  gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D_ARRAY,P.gtex);
+  if(TOP){
+    gl.useProgram(P.show.p);u=P.show.u;gl.uniform1i(u.uF,1);
+    gl.uniform2f(u.uRes,W,H);gl.uniform1f(u.uExp,1.3);gl.uniform1f(u.uTint,TINT);gl.uniform1f(u.uT,t);gl.uniform1f(u.uSc,J.floor*1.08/(2*FR));
+    gl.drawArrays(gl.TRIANGLES,0,3);
+  }else{
+    const cm=camera(t);
+    gl.useProgram(P.scene.p);u=P.scene.u;setGlass(u,st,t);
+    gl.uniform2f(u.uRes,W,H);gl.uniform3f(u.uCam,...cm.eye);gl.uniform3f(u.uFw,...cm.fw);gl.uniform3f(u.uRt,...cm.rt);gl.uniform3f(u.uUp,...cm.up);
+    gl.uniform3f(u.uIo,...io);gl.uniform1f(u.uFoc,cm.foc);gl.uniform1f(u.uExp,1.35);gl.uniform1f(u.uTint,TINT);
+    gl.uniform1f(u.uFrame,frame%64);gl.uniform1f(u.uHaze,.08);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    // 4) 塵
+    gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);
+    gl.useProgram(P.dust.p);u=P.dust.u;setGlass(u,st,t);
+    gl.uniform3f(u.uCam,...cm.eye);gl.uniform3f(u.uFw,...cm.fw);gl.uniform3f(u.uRt,...cm.rt);gl.uniform3f(u.uUp,...cm.up);
+    gl.uniform1f(u.uFoc,cm.foc);gl.uniform1f(u.uAsp,cm.asp);gl.uniform1f(u.uPx,H);gl.uniform1f(u.uDust,.9);
+    gl.drawArrays(gl.POINTS,0,QL[ql][2]);
+    gl.disable(gl.BLEND);
+  }
   frame++;
   if(frame===4){document.getElementById('load').classList.add('off');
-    showHint('透明なガラスが、光を集めるだけで床に紋を描く。<br>毎分、ガラスが溶け変わって次の紋へ。<br>なぞると光が傾く',8000);}
+    showHint('窓の透明なガラスが、光を集めるだけで床に紋を描く。<br>毎分、ガラスが溶け変わって次の紋へ。<br>なぞると光が傾く',8000);}
   requestAnimationFrame(loop);}
 const hint=document.getElementById('hint');
 function showHint(s,ms){hint.innerHTML=s;hint.classList.add('on');setTimeout(()=>hint.classList.remove('on'),ms);}
@@ -222,7 +459,8 @@ async function start(){
       for(let i=0;i<n;i++){F[(L*n+i)*2]=lo+u16[o+i]*k;F[(L*n+i)*2+1]=lo+u16[o+n+i]*k;}}
     RAW=F;
   }catch(e){err('ガラスのデータを読み込めませんでした');return;}
-  try{P={ray:prog(RAY_VS,RAY_FS),acc:prog(VS,ACC_FS),show:prog(VS,SHOW_FS)};}catch(e){console.error(e);err('描画の準備に失敗しました');return;}
+  try{P={ray:prog(RAY_VS,RAY_FS),acc:prog(VS,ACC_FS),show:prog(VS,SHOW_FS),scene:prog(VS,SCENE_FS),dust:prog(DUST_VS,DUST_FS)};}
+  catch(e){console.error(e);err('描画の準備に失敗しました');return;}
   P.gtex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D_ARRAY,P.gtex);
   gl.texImage3D(gl.TEXTURE_2D_ARRAY,0,gl.RG32F,J.W,J.H,J.n,0,gl.RG,gl.FLOAT,RAW);
   gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
