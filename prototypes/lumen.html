@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>LUMEN — 透明なガラスが、光だけで床に紋を描く</title>
+<!-- LUMEN(光の紋) — クロちゃん(Claude)作。2026-12-06 段階1「床だけの動作版」(真上から床を見る)
+     SUN WRITの作り直し。おっちゃん「絵は要らないから美しい模様とかにすれば？」
+     法則: 透明なガラスが光を曲げて集めるだけで、床に紋様を描く。インクも色の絵も無い。
+     ・窓(尖頭アーチ)いっぱいの透明なガラス。面のうねりは、床に結びたい紋様から逆算してある(コースティクス設計)
+       計算は assets/lumen/make_glass.py(輸送→スネルの法則→面)。結果の面の傾きを glass.bin に6種
+     ・この画面は、光の粒を毎フレーム数十万本、本当に屈折させて床に積んでいる(赤・緑・青で屈折率が違うので縁が虹色)
+     ・毎分0秒、ガラスが次の形にゆっくり溶け変わる。途中で光の網がほどけ、次の紋様に結び直す
+       紋様は分で決まる(同じ時刻なら誰が見ても同じ紋)
+     ・光はほんの少し呼吸して揺れる。なぞると光の角度が傾いて紋様が流れ、離すと戻る
+     確認用: ?fast=1 で12秒ごとに溶け変わり、?p=0〜5 で紋様を固定、?n=1〜3 で光の粒の数を固定、?tint=0 でガラスの色なし
+     WebGL2・音なし・Wake Lock・録画用にpreserveDrawingBuffer -->
+<script src="../ap-kit.js"></script>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+canvas{display:block;width:100vw;height:100vh;height:100dvh;touch-action:none}
+#hint{position:fixed;left:50%;bottom:12%;transform:translateX(-50%);width:86%;max-width:420px;text-align:center;
+  color:rgba(255,246,236,.9);font:500 14px/1.7 -apple-system,"Hiragino Sans",sans-serif;letter-spacing:.04em;
+  text-shadow:0 0 12px rgba(0,0,0,.95);pointer-events:none;opacity:0;transition:opacity 1.2s}
+#hint.on{opacity:1}
+#load{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#000;
+  color:rgba(240,236,255,.78);font:500 13px -apple-system,"Hiragino Sans",sans-serif;letter-spacing:.12em;transition:opacity 1.4s;z-index:5}
+#load i{display:block;width:120px;height:2px;background:rgba(255,255,255,.12);overflow:hidden;position:relative}
+#load i::after{content:"";position:absolute;inset:0;width:40%;background:linear-gradient(90deg,transparent,#e6dcff,transparent);animation:ld 1.4s infinite}
+@keyframes ld{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
+#load.off{opacity:0;pointer-events:none}
+#err{position:fixed;inset:0;display:none;align-items:center;justify-content:center;color:#ccd;font:14px sans-serif;text-align:center;padding:24px}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="hint"></div>
+<div id="load"><span>ガラスを磨いています</span><i></i></div>
+<div id="err">この端末では WebGL2 が使えないみたい。</div>
+<script>
+(function(){
+'use strict';
+const Q=new URLSearchParams(location.search),FAST=Q.get('fast')==='1',PFIX=Q.has('p')?parseInt(Q.get('p'),10):null,
+  NFIX=Q.has('n')?parseInt(Q.get('n'),10):0,TINT=Q.get('tint')==='0'?0:1;
+const cv=document.getElementById('cv');
+const gl=cv.getContext('webgl2',{antialias:false,alpha:false,depth:false,preserveDrawingBuffer:true,powerPreference:'high-performance'});
+function err(s){const e=document.getElementById('err');e.textContent=s;e.style.display='flex';document.getElementById('load').classList.add('off');}
+if(!gl){err('この端末では WebGL2 が使えないみたい。');return;}
+const FLOAT=!!gl.getExtension('EXT_color_buffer_float');
+gl.getExtension('EXT_float_blend');
+
+// ---------- 光の粒: ガラスの1点で屈折して、床のどこに落ちるか ----------
+const RAY_VS=`#version 300 es
+precision highp float;precision highp sampler2DArray;
+uniform sampler2DArray uG;uniform ivec2 uN;uniform vec2 uGS;   // 光の粒の格子、ガラスの格子(W,H)
+uniform float uA,uB,uMix,uRip,uT,uSeed,uEta,uView;uniform vec2 uTilt;
+uniform vec4 uGeo;   // ガラス幅, 高さ, 床までの距離, 床の幅
+out float vI;
+float h(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+vec2 fetch(float L,vec2 uv){ // 手で双線形補間(RG32Fはフィルタできない端末があるため)
+  vec2 f=uv*uGS-.5;ivec2 i=ivec2(floor(f));f-=floor(f);ivec2 m=ivec2(uGS)-1;
+  vec2 a=texelFetch(uG,ivec3(clamp(i,ivec2(0),m),int(L)),0).rg,b=texelFetch(uG,ivec3(clamp(i+ivec2(1,0),ivec2(0),m),int(L)),0).rg;
+  vec2 c=texelFetch(uG,ivec3(clamp(i+ivec2(0,1),ivec2(0),m),int(L)),0).rg,d=texelFetch(uG,ivec3(clamp(i+ivec2(1,1),ivec2(0),m),int(L)),0).rg;
+  return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);}
+bool inArch(float u,float v){ // u:横 v:下から(m)
+  const float HW=.8,RISE=1.05;float YS=uGeo.y-RISE*1.2;float R=(HW*HW+RISE*RISE)/(2.*HW);
+  if(v<YS)return abs(u)<HW;
+  return length(vec2(u-(HW-R),v-YS))<R&&length(vec2(u-(R-HW),v-YS))<R;}
+void main(){
+  int id=gl_VertexID;ivec2 ij=ivec2(id%uN.x,id/uN.x);
+  vec2 j=vec2(h(vec2(ij)+uSeed),h(vec2(ij)*1.37+uSeed+7.1));
+  vec2 uv=(vec2(ij)+j)/vec2(uN);                     // ガラス上(0..1、上が0)
+  float U=(uv.x-.5)*uGeo.x,V=(1.-uv.y)*uGeo.y;
+  vI=1.;gl_PointSize=1.;
+  if(!inArch(U,V)){gl_Position=vec4(9,9,9,1);return;}
+  vec2 g=mix(fetch(uA,uv),fetch(uB,uv),uMix);
+  // 溶け変わる途中は、ガラスが大きくうねる(本物の面の変形として傾きに足す)
+  vec2 s=vec2(U,-(V-uGeo.y*.5));
+  float k1=7.3,k2=11.1,k3=5.2;
+  g+=uRip*vec2(k1*cos(k1*s.x+2.1*s.y+uT*.7)+ .6*k2*cos(k2*(s.x*.6+s.y*.8)-uT*.5)+.8*k3*.3*cos(k3*(s.x*.3-s.y)+uT*.9),
+               2.1*cos(k1*s.x+2.1*s.y+uT*.7)+ .6*k2*.8*cos(k2*(s.x*.6+s.y*.8)-uT*.5)-.8*k3*cos(k3*(s.x*.3-s.y)+uT*.9))*.1;
+  // 外の光(傾き)→平らな裏面でガラスへ入る→うねった表面で空気へ出る
+  vec3 io=normalize(vec3(uTilt,1.));
+  vec3 ig=refract(io,vec3(0,0,-1),1./uEta);
+  vec3 N=normalize(vec3(-g,1.));
+  vec3 d=refract(ig,-N,uEta);
+  if(dot(d,d)<.5||d.z<.05){gl_Position=vec4(9,9,9,1);return;}
+  vec2 p=s+d.xy/d.z*uGeo.z;
+  vec2 c=p/(uGeo.w*.5*uView);
+  gl_Position=vec4(c.x,-c.y,0,1);
+}`;
+const RAY_FS=`#version 300 es
+precision highp float;uniform vec3 uCol;uniform float uI;in float vI;out vec4 o;
+void main(){o=vec4(uCol*uI*vI,1.);}`;
+const VS=`#version 300 es
+void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0.,1.);}`;
+// 光の粒を時間方向にならす(毎フレーム粒の位置を少しずらしているので、ならすと粒がなめらかな光になる)
+const ACC_FS=`#version 300 es
+precision highp float;uniform sampler2D uNew,uOld;uniform float uK;uniform vec2 uS;out vec4 o;
+void main(){vec2 uv=gl_FragCoord.xy/uS;o=vec4(mix(texture(uOld,uv).rgb,texture(uNew,uv).rgb,uK),1.);}`;
+const SHOW_FS=`#version 300 es
+precision highp float;uniform sampler2D uF;uniform vec2 uRes;uniform float uExp,uTint,uT;out vec4 o;
+vec3 hue(float h){return clamp(abs(fract(h+vec3(0.,2./3.,1./3.))*6.-3.)-1.,0.,1.);}
+float hs(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+void main(){
+  vec2 px=gl_FragCoord.xy;float s=min(uRes.x,uRes.y)*1.04;
+  vec2 q=(px-.5*uRes)/s;vec2 uv=q+.5;
+  vec3 c=vec3(0);
+  if(all(greaterThan(uv,vec2(-.2)))&&all(lessThan(uv,vec2(1.2)))){
+    c=texture(uF,uv).rgb;
+    vec3 gw=textureLod(uF,uv,2.5).rgb*.5+textureLod(uF,uv,4.5).rgb*.6+textureLod(uF,uv,6.).rgb*.5;
+    // ガラスに薄く色が付いている前提(?tint=0で無色)。角度で虹、中心ほど白
+    float r=length(q),a=atan(q.y,q.x);
+    vec3 tn=mix(vec3(1),hue(a/3.14159+r*1.6+uT*.004)*.75+.35,uTint*.75*smoothstep(.02,.25,r));
+    // 床の地の明るさ(紋様の外のうっすらした光)を落として、紋様の線だけを光らせる
+    float l=dot(c,vec3(.33));c*=smoothstep(.04,.3,l);
+    c=(c+gw*.3)*tn;
+    c*=1.-smoothstep(.40,.53,r);   // 光の溜まりは丸く(窓の上端の光はここで闇に沈める)
+  }
+  c=1.-exp(-c*uExp);
+  c=pow(c,vec3(.85));
+  vec2 v=px/uRes-.5;c*=1.-.35*dot(v,v);
+  c+=(hs(px+fract(uT)*91.)-.5)*.01;
+  o=vec4(c,1.);}`;
+function sh(t,s){const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);
+  if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(x));return x;}
+function prog(vs,fs){const p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,vs));gl.attachShader(p,sh(gl.FRAGMENT_SHADER,fs));
+  gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));
+  const u={},n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);
+  for(let i=0;i<n;i++){const a=gl.getActiveUniform(p,i);u[a.name.replace('[0]','')]=gl.getUniformLocation(p,a.name);}return {p,u};}
+
+const FS_=1024; // 床の解像度
+function tex(w,h,mip){const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
+  const L=mip?Math.floor(Math.log2(Math.max(w,h)))+1:1;
+  gl.texStorage2D(gl.TEXTURE_2D,L,FLOAT?gl.RGBA16F:gl.RGBA8,w,h);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,mip?gl.LINEAR_MIPMAP_LINEAR:gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  const f=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,f);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);
+  return {t,f};}
+let P,J,RAW,FL,AC,cur=0,W=0,H=0;
+function resize(){const d=Math.min(devicePixelRatio||1,2);W=Math.round(innerWidth*d);H=Math.round(innerHeight*d);cv.width=W;cv.height=H;}
+addEventListener('resize',resize);
+
+// 光の粒の数(重ければ減らす)
+const LV=[[256,512],[384,768],[512,1024],[704,1408]];
+let lv=NFIX?Math.max(0,Math.min(3,NFIX)):2,fa=0,fn=0,ft=0;
+function adapt(dt){if(NFIX)return;fa+=dt;fn++;if(performance.now()-ft<2000)return;
+  const ms=fa/fn;fa=0;fn=0;ft=performance.now();
+  if(ms>30&&lv>0)lv--;else if(ms<15&&lv<3)lv++;}
+
+// ---------- 時間: 毎分、次のガラスへ ----------
+const NP=6,TR=FAST?5:14,PER=FAST?12:60;
+function stateAt(){
+  const s=Date.now()/1000;let k=Math.floor(s/PER),e=s-k*PER;
+  if(PFIX!=null)return {a:PFIX,b:PFIX,m:0,r:0};
+  let a=((k-1)%NP+NP)%NP,b=((k)%NP+NP)%NP;a=(a+skip)%NP;b=(b+skip)%NP;
+  if(skipT>0){const ee=(performance.now()-skipT)/1000;if(ee<TR){a=skipFrom;e=ee;}else skipT=0;}
+  const x=Math.min(1,e/TR);const m=x*x*(3-2*x);
+  return {a,b,m,r:Math.sin(Math.PI*x)};}
+let skip=0,skipT=0,skipFrom=0;
+
+// ---------- なぞる: 光が傾く ----------
+let tilt=[0,0],tiltT=[0,0],drag=null,lastTouch=-1e9;
+cv.addEventListener('pointerdown',e=>{if(window.APKit&&APKit.isUI&&APKit.isUI(e.clientX,e.clientY))return;
+  drag={x:e.clientX,y:e.clientY,o:tiltT.slice()};cv.setPointerCapture&&cv.setPointerCapture(e.pointerId);});
+cv.addEventListener('pointermove',e=>{if(!drag)return;const s=.5/Math.min(innerWidth,innerHeight);
+  tiltT[0]=Math.max(-.22,Math.min(.22,drag.o[0]+(e.clientX-drag.x)*s));
+  tiltT[1]=Math.max(-.22,Math.min(.22,drag.o[1]+(e.clientY-drag.y)*s));});
+function endDrag(){if(drag){drag=null;lastTouch=performance.now();}}
+cv.addEventListener('pointerup',endDrag);cv.addEventListener('pointercancel',endDrag);
+
+let wake=null;async function keepAwake(){try{if('wakeLock' in navigator&&document.visibilityState==='visible')wake=await navigator.wakeLock.request('screen');}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')keepAwake();});keepAwake();
+
+const WL=[[1.512,[1,.12,.04]],[1.52,[.12,1,.18]],[1.528,[.06,.2,1]]];
+let t0=0,last=0,frame=0;
+function loop(now){
+  const dt=Math.min(100,now-last);last=now;if(frame>5)adapt(dt);
+  const t=(now-t0)/1000;
+  if(!drag&&now-lastTouch>1500){tiltT[0]*=.95;tiltT[1]*=.95;}
+  tilt[0]+=(tiltT[0]-tilt[0])*.08;tilt[1]+=(tiltT[1]-tilt[1])*.08;
+  const st=stateAt();
+  // 光の呼吸(ほんの少しの揺れ)
+  const bx=tilt[0]+.004*Math.sin(t*.37)+.002*Math.sin(t*1.13),by=tilt[1]+.003*Math.cos(t*.29)+.0015*Math.sin(t*.91);
+  const [nx,ny]=LV[lv],NR=nx*ny;
+  // 1) 床に光を積む
+  gl.bindFramebuffer(gl.FRAMEBUFFER,FL.f);gl.viewport(0,0,FS_,FS_);gl.clearColor(0,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);
+  const u=P.ray.u;gl.useProgram(P.ray.p);
+  gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D_ARRAY,P.gtex);gl.uniform1i(u.uG,0);
+  gl.uniform2i(u.uN,nx,ny);gl.uniform2f(u.uGS,J.W,J.H);
+  gl.uniform1f(u.uA,st.a);gl.uniform1f(u.uB,st.b);gl.uniform1f(u.uMix,st.m);gl.uniform1f(u.uRip,st.r*.9);
+  gl.uniform1f(u.uT,t);gl.uniform1f(u.uSeed,(frame%251)*1.618);gl.uniform1f(u.uView,1.08);
+  gl.uniform2f(u.uTilt,bx,by);gl.uniform4f(u.uGeo,J.glassW,J.glassH,J.dist,J.floor);
+  const I=FLOAT?(FS_*FS_)/(NR*.86)*.16:.03;
+  for(const [eta,c] of WL){gl.uniform1f(u.uEta,eta);gl.uniform3f(u.uCol,...c);gl.uniform1f(u.uI,I);gl.drawArrays(gl.POINTS,0,NR);}
+  gl.disable(gl.BLEND);
+  // 2) 時間方向にならす
+  cur^=1;const A=AC[cur],B=AC[cur^1];
+  gl.useProgram(P.acc.p);gl.bindFramebuffer(gl.FRAMEBUFFER,A.f);gl.viewport(0,0,FS_,FS_);
+  gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,FL.t);gl.uniform1i(P.acc.u.uNew,0);
+  gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,B.t);gl.uniform1i(P.acc.u.uOld,1);
+  gl.uniform1f(P.acc.u.uK,frame<2?1:.4);gl.uniform2f(P.acc.u.uS,FS_,FS_);gl.drawArrays(gl.TRIANGLES,0,3);
+  gl.bindTexture(gl.TEXTURE_2D,A.t);gl.generateMipmap(gl.TEXTURE_2D);
+  // 3) 画面へ
+  gl.useProgram(P.show.p);gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,W,H);
+  gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,A.t);gl.uniform1i(P.show.u.uF,0);
+  gl.uniform2f(P.show.u.uRes,W,H);gl.uniform1f(P.show.u.uExp,1.3);gl.uniform1f(P.show.u.uTint,TINT);gl.uniform1f(P.show.u.uT,t);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+  frame++;
+  if(frame===4){document.getElementById('load').classList.add('off');
+    showHint('透明なガラスが、光を集めるだけで床に紋を描く。<br>毎分、ガラスが溶け変わって次の紋へ。<br>なぞると光が傾く',8000);}
+  requestAnimationFrame(loop);}
+const hint=document.getElementById('hint');
+function showHint(s,ms){hint.innerHTML=s;hint.classList.add('on');setTimeout(()=>hint.classList.remove('on'),ms);}
+
+async function start(){
+  try{
+    const [j,b]=await Promise.all([fetch('../assets/lumen/glass.json').then(r=>r.json()),fetch('../assets/lumen/glass.bin').then(r=>r.arrayBuffer())]);
+    J=j;const u16=new Uint16Array(b),n=J.W*J.H,F=new Float32Array(J.n*n*2);
+    for(let L=0;L<J.n;L++){const [lo,hi]=J.range[L],k=(hi-lo)/65535,o=L*2*n;
+      for(let i=0;i<n;i++){F[(L*n+i)*2]=lo+u16[o+i]*k;F[(L*n+i)*2+1]=lo+u16[o+n+i]*k;}}
+    RAW=F;
+  }catch(e){err('ガラスのデータを読み込めませんでした');return;}
+  try{P={ray:prog(RAY_VS,RAY_FS),acc:prog(VS,ACC_FS),show:prog(VS,SHOW_FS)};}catch(e){console.error(e);err('描画の準備に失敗しました');return;}
+  P.gtex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D_ARRAY,P.gtex);
+  gl.texImage3D(gl.TEXTURE_2D_ARRAY,0,gl.RG32F,J.W,J.H,J.n,0,gl.RG,gl.FLOAT,RAW);
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+  gl.bindVertexArray(gl.createVertexArray());
+  FL=tex(FS_,FS_,false);AC=[tex(FS_,FS_,true),tex(FS_,FS_,true)];
+  resize();
+  if(window.APKit)APKit.init({canvas:cv,gifName:'lumen-loop',clockFormat:'spec',dock:true,autoHide:true,fullscreenButton:false,
+    buttons:[{label:'✦',name:'mutate',onClick:function(){const s=stateAt();skipFrom=s.b;skip=(skip+1)%NP;skipT=performance.now();
+      APKit.toast&&APKit.toast('ガラスを溶かして、次の紋へ');}}]});
+  t0=last=ft=performance.now();requestAnimationFrame(loop);
+}
+setTimeout(start,60);
+})();
+</script>
+</body>
+</html>
