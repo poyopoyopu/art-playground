@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>LIGHT CARPET — ステンドグラスの光が、床に色の絨毯を敷く</title>
+<!-- LIGHT CARPET — クロちゃん(Claude)作。2026-12-05
+     おっちゃんが見せた動画(ステンドグラスの回廊で、床と柱に色の光が落ちている)から「作ってみてよ」。
+     ・アーチの回廊をゆっくり歩いて進む。左の壁に尖頭アーチのステンドグラス(8角の星の格子+上のバラ窓)
+     ・床・柱・壁に落ちる光は、その点から太陽へ向かう線が窓のどのガラスを通るかで決まる(窓の厚みでも切れる)。
+       だから模様は太陽の角度で伸び縮みし、床の上を滑っていく。空気の塵が光の筋を見せる
+     ・時計として: 太陽の向きは10分で行って戻り、高さは7分で上下する(模様が床を移っていく)。
+       毎分0秒に雲がよぎって光が一度消え、晴れるとまぶしく戻る。光の色は時刻で変わる(朝は金、昼は白、夕方は橙、夜は月明かり)
+     ・なぞると太陽を動かせる(離して数秒で時計の位置へ戻る)。✦で窓のガラスを組み直す
+     確認用: ?fast=1 で雲が10秒ごと・太陽の往復が1分。?rs=0.7 で描画解像度を固定。?h=7 で時刻の光の色を固定
+     WebGL2・音なし・Wake Lock・録画用にpreserveDrawingBuffer -->
+<script src="../ap-kit.js"></script>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+canvas{display:block;width:100vw;height:100vh;height:100dvh;touch-action:none}
+#hint{position:fixed;left:50%;bottom:16%;transform:translateX(-50%);width:86%;max-width:420px;text-align:center;
+  color:rgba(255,244,236,.9);font:500 14px/1.7 -apple-system,"Hiragino Sans",sans-serif;letter-spacing:.04em;
+  text-shadow:0 0 12px rgba(0,0,0,.95);pointer-events:none;opacity:0;transition:opacity 1.2s}
+#hint.on{opacity:1}
+#err{position:fixed;inset:0;display:none;align-items:center;justify-content:center;color:#ccd;font:14px sans-serif;text-align:center;padding:24px}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="hint"></div>
+<div id="err">この端末では WebGL2 が使えないみたい。</div>
+<script>
+(function(){
+'use strict';
+const Q=new URLSearchParams(location.search),FAST=Q.get('fast')==='1',RS_FIX=parseFloat(Q.get('rs'))||0,HFIX=Q.has('h')?parseFloat(Q.get('h')):null;
+const cv=document.getElementById('cv');
+const gl=cv.getContext('webgl2',{antialias:false,alpha:false,depth:false,preserveDrawingBuffer:true,powerPreference:'high-performance'});
+if(!gl){document.getElementById('err').style.display='flex';return;}
+const FLOAT=!!gl.getExtension('EXT_color_buffer_float');
+
+const VS=`#version 300 es
+void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0.,1.);}`;
+
+const SCENE=`#version 300 es
+precision highp float;
+uniform vec2 uRes;uniform float uT,uCamZ,uSeed,uAz,uEl,uSun,uNight,uFrame,uBlend;
+uniform vec3 uSunCol;uniform sampler2D uPrev;
+out vec4 o;
+const float B=3.0, XW=-2.0, XG=-2.3, XC=1.9, XR=6.2, YS=2.9;
+vec3 L;
+float h11(float n){return fract(sin(n*12.9898+uSeed)*43758.5453);}
+float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+float vnoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+  return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y);}
+// ---- 尖頭アーチ(q=(横, 高さ))。hw=半幅, ys=アーチの始まり, rise=アーチの高さ。<0で内側
+float arch(vec2 q,float hw,float y0,float ys,float rise){
+  float R=(hw*hw+rise*rise)/(2.*hw);
+  vec2 d=vec2(abs(q.x)-hw,max(y0-q.y,q.y-ys));
+  float rect=length(max(d,0.))+min(max(d.x,d.y),0.);
+  float a=max(length(q-vec2(hw-R,ys))-R,length(q-vec2(R-hw,ys))-R);
+  a=max(a,ys-q.y);
+  return min(rect,a);
+}
+float winSD(vec2 q){return arch(q,.84,.34,2.05,1.1);}
+// ---- ステンドグラスの色(透過率)
+vec3 pal(float i){
+  i=mod(floor(i+uSeed*7.),7.);
+  if(i<1.)return vec3(1.,.08,.1);      // 赤
+  if(i<2.)return vec3(.08,.22,1.);     // 青
+  if(i<3.)return vec3(.05,.9,.4);      // 緑
+  if(i<4.)return vec3(1.,.78,.06);     // 黄
+  if(i<5.)return vec3(.05,.8,1.);      // 水色
+  if(i<6.)return vec3(1.,.25,.6);      // 桃
+  return vec3(1.,.45,.05);             // 橙
+}
+vec3 glass(vec2 q,float bay){
+  float bv=mod(bay,4.);
+  float lead=0.;vec3 c;
+  if(q.y<2.05){
+    // 下の格子: 3列×3段、各マスに8角の星
+    vec2 cs=vec2(1.68/3.,1.71/4.);
+    vec2 g=(q-vec2(-.84,.34))/cs;vec2 id=floor(g);vec2 cc=(fract(g)-.5)*2.;
+    float s1=max(abs(cc.x),abs(cc.y)),s2=(abs(cc.x)+abs(cc.y))*.7071;
+    float st=min(s1,s2*1.08),inn=max(s1*.92,s2);
+    float alt=mod(id.x+id.y+bv,2.);
+    if(alt>.5){ // 菱形と十字のマス
+      st=s2*1.25;inn=min(abs(cc.x),abs(cc.y))*2.2+s1*.2;
+    }
+    if(inn<.34)c=pal(alt>.5?6.:3.);
+    else if(st<.66)c=pal(1.+mod(id.y+bv,2.)*4.);
+    else c=pal(mod(id.x+id.y*2.+bv,3.)<1.?0.:(mod(id.x+id.y*2.+bv,3.)<2.?2.:4.));
+    lead=max(lead,smoothstep(.07,.0,abs(st-.66)));
+    lead=max(lead,smoothstep(.06,.0,abs(inn-.34)));
+    lead=max(lead,smoothstep(.9,.97,max(abs(cc.x),abs(cc.y))));
+    // 星の中の十字
+    lead=max(lead,smoothstep(.05,0.,min(abs(cc.x),abs(cc.y)))*step(inn,.34)*.7);
+  }else{
+    // 上のバラ窓
+    vec2 p=q-vec2(0.,2.12);float r=length(p),a=atan(p.x,p.y);
+    float N=10.+2.*mod(floor(uSeed*3.),3.);
+    float sec=6.2832/N, as=mod(a+sec*.5,sec)-sec*.5;
+    float petal=r*(1.+.35*cos(as*N*.5*2.));
+    if(r<.16)c=pal(3.);
+    else if(petal<.5)c=pal(mod(floor((a+3.1416)/sec),2.)<1.?0.:5.);
+    else if(r<.78)c=pal(1.);
+    else c=pal(2.);
+    lead=max(lead,smoothstep(.04,0.,abs(r-.16)));
+    lead=max(lead,smoothstep(.045,0.,abs(petal-.5)));
+    lead=max(lead,smoothstep(.04,0.,abs(r-.78)));
+    lead=max(lead,smoothstep(.022,0.,abs(as)*r)*step(.16,r));
+    lead=max(lead,smoothstep(.035,0.,abs(q.y-2.05)));
+  }
+  // ガラスのむら
+  c*=.82+.18*vnoise(q*9.+bay*3.1);
+  return c*(1.-.92*lead);
+}
+// ---- ある点に届く太陽の光(色つき)。窓の外枠と内枠の両方を通ったものだけ
+vec3 sunAt(vec3 p){
+  if(p.x<XW-.02||uSun<.001)return vec3(0);
+  float t1=(XW-p.x)/L.x;vec3 a=p+L*t1;
+  float b1=floor(a.z/B+.5);
+  float pen=.006+.012*t1;
+  float m1=1.-smoothstep(-pen,pen,winSD(vec2(a.z-b1*B,a.y)));
+  if(m1<.001)return vec3(0);
+  float t2=(XG-p.x)/L.x;vec3 g=p+L*t2;
+  float b2=floor(g.z/B+.5);vec2 qg=vec2(g.z-b2*B,g.y);
+  float m2=1.-smoothstep(-pen,pen,winSD(qg));
+  if(m2<.001)return vec3(0);
+  vec3 c=glass(qg,b2);
+  // 列柱の影(柱より右の点)
+  if(p.x>XC-.28){
+    float tc=(XC-p.x)/L.x;vec3 pc=p+L*tc;
+    float zb=pc.z-B*(floor(pc.z/B)+.5);
+    c*=smoothstep(.24,.3+.01*tc,abs(zb));
+  }
+  return c*m1*m2;
+}
+// ---- 建物の形
+float mat;
+float map(vec3 p){
+  float zc=p.z-B*floor(p.z/B+.5);          // 窓の真ん中=0、柱の位置=±1.5
+  float zb=abs(zc)-1.5;
+  float d=p.y; mat=0.;                       // 床
+  // 左の壁(窓の奥まり)
+  float rec=max(winSD(vec2(zc,p.y)),XG-p.x);
+  float w=max(p.x-XW,-rec); if(w<d){d=w;mat=1.;}
+  // 柱
+  float pr=.27-.03*smoothstep(.4,.2,p.y)+.05*smoothstep(2.6,2.9,p.y);
+  float c=length(vec2(p.x-XC,zb))-pr; if(c<d){d=c;mat=2.;}
+  // 横断アーチ(窓の壁〜柱)
+  float xm=(XW+XC)*.5;
+  float op=arch(vec2(p.x-xm,p.y),(XC-XW)*.5,-9.,YS,1.25);
+  float ta=max(abs(zb)-.27,-op); if(ta<d){d=ta;mat=3.;}
+  // 柱の列のアーチ(奥行き方向)
+  float op2=arch(vec2(zc,p.y),1.5,-9.,YS,1.15);
+  float la=max(abs(p.x-XC)-.27,-op2); if(la<d){d=la;mat=3.;}
+  // 天井(ドーム)
+  float u=(p.x-xm)/((XC-XW)*.5);
+  float hc=YS+1.25+.75*(1.-zc*zc/2.25)*max(0.,1.-u*u);
+  if(p.x>XC)hc=YS+1.1+.6*(1.-zc*zc/2.25);
+  float ce=(hc-p.y)*.7; if(ce<d){d=ce;mat=4.;}
+  // 右の奥の壁
+  float rw=XR-p.x; if(rw<d){d=rw;mat=1.;}
+  return d;
+}
+vec3 nrm(vec3 p){vec2 e=vec2(.002,-.002);
+  return normalize(e.xyy*map(p+e.xyy)+e.yyx*map(p+e.yyx)+e.yxy*map(p+e.yxy)+e.xxx*map(p+e.xxx));}
+// ---- 模様
+vec3 floorAlb(vec3 p){
+  vec2 q=vec2(p.x,p.z);
+  vec2 t=vec2(1.2,1.8);vec2 id=floor(q/t);vec2 f=(fract(q/t)-.5)*t;
+  float bd=max(abs(f.x)/(t.x*.5),abs(f.y)/(t.y*.5));
+  float dm=abs(f.x)/.45+abs(f.y)/.65;
+  vec3 base=mix(vec3(.46,.2,.19),vec3(.52,.34,.28),h21(id));
+  base=mix(base,vec3(.62,.48,.38),smoothstep(.86,.9,bd)*smoothstep(.97,.93,bd));
+  base=mix(base,vec3(.3,.12,.14),smoothstep(.98,.95,dm)*smoothstep(.75,.79,dm));
+  base=mix(base,vec3(.58,.42,.32),smoothstep(.35,.3,dm));
+  base*=.88+.12*vnoise(q*14.);
+  return base;
+}
+vec3 tileAlb(vec2 q,float big){
+  vec2 g=q*big;vec2 id=floor(g);vec2 f=fract(g)-.5;
+  float dm=abs(f.x)+abs(f.y);
+  vec3 c=vec3(.8,.66,.62);
+  c=mix(c,vec3(.16,.32,.6),smoothstep(.2,.16,dm));
+  c=mix(c,vec3(.2,.55,.6),smoothstep(.06,.03,abs(dm-.42))*.8);
+  c=mix(c,vec3(.55,.3,.32),step(.5,h21(id))*smoothstep(.12,.08,dm));
+  return c;
+}
+vec3 shade(vec3 p,vec3 rd,float m){
+  vec3 n=nrm(p);
+  float zc=p.z-B*floor(p.z/B+.5);
+  vec3 alb;
+  if(m<.5)alb=floorAlb(p);
+  else if(m<1.5){
+    // 壁: 下は漆喰、上はタイル。窓の奥(ガラス)は後ろから光る
+    if(p.x<XW-.2&&winSD(vec2(zc,p.y))<0.){
+      float bay=floor(p.z/B+.5);
+      vec3 gc=glass(vec2(zc,p.y),bay);
+      float fac=uSun*(.55+.45*max(0.,-dot(rd,L)*0.+1.));
+      return gc*uSunCol*(1.05*fac+.06)+gc*.03;
+    }
+    alb=p.y>2.2?tileAlb(vec2(p.z,p.y),5.):vec3(.78,.64,.58)*(.9+.1*vnoise(p.zy*6.));
+  }
+  else if(m<2.5)alb=vec3(.8,.67,.6)*(.85+.15*vnoise(vec2(atan(p.z,p.x)*3.,p.y*8.)));
+  else alb=tileAlb(vec2(p.x+p.z*.3,p.z+p.y),4.);
+  vec3 s=sunAt(p+n*.01);
+  float dif=max(dot(n,L),0.);
+  vec3 col=alb*s*uSunCol*dif*4.2*uSun;
+  // 環境光(ピンクの建物で跳ね返った光)と、床の色の光の照り返し
+  float ao=clamp(map(p+n*.25)/.25,0.,1.)*.5+.5;
+  vec3 amb=mix(vec3(.11,.07,.075),vec3(.15,.11,.12),n.y*.5+.5)*(.6+.4*uSun);
+  amb=mix(amb,vec3(.1,.12,.2),uNight*.5);
+  col+=alb*amb*ao*.85;
+  // 床の照り返し(上を向いていない面にほんのり色)
+  if(n.y<.5){
+    vec3 fb=vec3(0);vec2 c0=vec2(p.x+.9*n.x,p.z+.9*n.z);
+    for(int k=0;k<4;k++){float an=float(k)*1.5708+.6;fb+=sunAt(vec3(c0.x+cos(an)*1.1,0.,c0.y+sin(an)*1.1));}
+    float fall=exp(-max(p.y-.2,0.)*.45);
+    col+=alb*fb*.25*uSunCol*uSun*.22*(1.-.6*n.y)*fall;}
+  return col;
+}
+void main(){
+  vec2 uv=(gl_FragCoord.xy-.5*uRes)/uRes.y;
+  L=normalize(vec3(-cos(uEl)*cos(uAz),sin(uEl),cos(uEl)*sin(uAz)));
+  vec3 ro=vec3(.55,1.5+.025*sin(uT*1.7),uCamZ);
+  float yaw=-.3+.07*sin(uT*.05),pit=-.1;
+  vec3 fw=normalize(vec3(sin(yaw)*cos(pit),sin(pit),cos(yaw)*cos(pit)));
+  vec3 rt=normalize(cross(vec3(0,1,0),fw));vec3 up=cross(fw,rt);
+  float fov=uRes.x<uRes.y?1.05:.85;
+  vec3 rd=normalize(fw+(uv.x*rt+uv.y*up)*fov);
+  float t=.05;float d;float m=0.;bool hit=false;
+  for(int i=0;i<90;i++){vec3 p=ro+rd*t;d=map(p);if(d<.0015*t){hit=true;m=mat;break;}t+=d*.92;if(t>45.)break;}
+  vec3 col=vec3(.03,.02,.025);
+  if(hit)col=shade(ro+rd*t,rd,m);
+  // 光の筋(塵)
+  float tm=min(t,22.);
+  const int NS=26;float stp=tm/float(NS);
+  float j=h21(gl_FragCoord.xy+fract(uFrame*.618)*91.);
+  vec3 sc=vec3(0);
+  float cosT=dot(rd,L);float g=.6;
+  float ph=(1.-g*g)/pow(1.+g*g-2.*g*cosT,1.5)*.08+.03;
+  for(int i=0;i<NS;i++){
+    float ts=(float(i)+j)*stp;vec3 p=ro+rd*ts;
+    float dn=.022*(.55+.9*vnoise(p.zy*.9+vec2(uT*.05,uT*.02)))*exp(-p.y*.15);
+    sc+=sunAt(p)*dn*stp;
+  }
+  col=col*exp(-.012*tm)+sc*uSunCol*ph*uSun*8.;
+  // 前のコマと混ぜてざらつきを消す
+  vec3 pv=texture(uPrev,gl_FragCoord.xy/uRes).rgb;
+  col=mix(col,pv,uBlend);
+  o=vec4(col,1.);
+}`;
+
+const DOWN=`#version 300 es
+precision highp float;uniform sampler2D uTex;uniform vec2 uTexel,uOut;uniform float uThr;out vec4 o;
+void main(){vec2 uv=gl_FragCoord.xy/uOut;vec3 c=vec3(0);
+  for(int i=-1;i<=1;i++)for(int j=-1;j<=1;j++)c+=texture(uTex,uv+vec2(i,j)*uTexel).rgb;c/=9.;
+  o=vec4(max(c-uThr,0.),1.);}`;
+const BLUR=`#version 300 es
+precision highp float;uniform sampler2D uTex;uniform vec2 uDir,uSize;out vec4 o;
+void main(){vec2 uv=gl_FragCoord.xy/uSize;vec3 c=texture(uTex,uv).rgb*.227;
+  c+=(texture(uTex,uv+uDir*1.38).rgb+texture(uTex,uv-uDir*1.38).rgb)*.316;
+  c+=(texture(uTex,uv+uDir*3.23).rgb+texture(uTex,uv-uDir*3.23).rgb)*.07;o=vec4(c,1.);}`;
+const COMP=`#version 300 es
+precision highp float;uniform sampler2D uScene,uB1,uB2;uniform vec2 uRes;uniform float uExp;out vec4 o;
+vec3 aces(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
+void main(){vec2 uv=gl_FragCoord.xy/uRes;
+  vec3 c=texture(uScene,uv).rgb+texture(uB1,uv).rgb*.35+texture(uB2,uv).rgb*.45;
+  c=aces(c*uExp);
+  float l=dot(c,vec3(.299,.587,.114));c=max(mix(vec3(l),c,1.22),0.);
+  vec2 v=uv-.5;c*=1.-.35*dot(v,v)*1.6;
+  c=pow(c,vec3(1./2.2));
+  o=vec4(c,1.);}`;
+
+function sh(t,s){const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);
+  if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(x));return x;}
+function prog(fs){const p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,VS));gl.attachShader(p,sh(gl.FRAGMENT_SHADER,fs));
+  gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));
+  const u={},n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);
+  for(let i=0;i<n;i++){const a=gl.getActiveUniform(p,i);u[a.name]=gl.getUniformLocation(p,a.name);}return {p,u};}
+let P;
+try{P={scene:prog(SCENE),down:prog(DOWN),blur:prog(BLUR),comp:prog(COMP)};}
+catch(e){console.error(e);const er=document.getElementById('err');er.textContent='描画の準備に失敗しました';er.style.display='flex';return;}
+gl.bindVertexArray(gl.createVertexArray());
+
+function rt(w,h){const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
+  gl.texImage2D(gl.TEXTURE_2D,0,FLOAT?gl.RGBA16F:gl.RGBA8,w,h,0,gl.RGBA,FLOAT?gl.HALF_FLOAT:gl.UNSIGNED_BYTE,null);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  const f=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,f);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);
+  return {t,f,w,h};}
+let W=0,H=0,RS=RS_FIX||.62,T=null,cur=0,fresh=true;
+function alloc(){
+  const dpr=Math.min(devicePixelRatio||1,2);W=Math.round(innerWidth*dpr);H=Math.round(innerHeight*dpr);cv.width=W;cv.height=H;
+  if(T)for(const k in T)for(const r of T[k]){gl.deleteTexture(r.t);gl.deleteFramebuffer(r.f);}
+  const sw=Math.max(2,Math.round(W*RS)),sh2=Math.max(2,Math.round(H*RS));
+  const w1=Math.max(2,sw>>2),h1=Math.max(2,sh2>>2),w2=Math.max(2,sw>>3),h2=Math.max(2,sh2>>3);
+  T={scene:[rt(sw,sh2),rt(sw,sh2)],l1:[rt(w1,h1),rt(w1,h1)],l2:[rt(w2,h2),rt(w2,h2)]};fresh=true;}
+alloc();
+let rsT=0;addEventListener('resize',()=>{clearTimeout(rsT);rsT=setTimeout(alloc,150);});
+
+// ---------- 時計と太陽 ----------
+let seed=Math.random()*10;
+function vNow(){const d=new Date();return d.getHours()*3600+d.getMinutes()*60+d.getSeconds()+d.getMilliseconds()/1000;}
+function sunClock(){
+  const v=vNow(),PA=FAST?60:600,PE=FAST?42:420;
+  const az=.42+.38*Math.sin(v/PA*Math.PI*2);
+  const el=.44+.12*Math.sin(v/PE*Math.PI*2+1.);
+  return [az,el];}
+function cloud(){ // 毎分0秒に雲がよぎる: 暗く→晴れてまぶしく
+  const v=vNow(),per=FAST?10:60,s=v%per;
+  if(s<3.2){const k=s/3.2;return 1-.8*Math.sin(Math.PI*k);}
+  if(s<7){const a=s-3.2;return 1+.55*Math.exp(-a*.9)*(1-Math.exp(-a*6));}
+  return 1;}
+function sunColor(){ // 時刻で光の色
+  const d=new Date();const h=HFIX!=null?HFIX:d.getHours()+d.getMinutes()/60;
+  const K=[[0,[.62,.72,1.0],1],[4.5,[.62,.72,1.0],1],[6,[1.0,.62,.36],0],[8.5,[1.0,.86,.66],0],[12,[1.0,.95,.86],0],
+    [15.5,[1.0,.86,.66],0],[17.5,[1.0,.58,.32],0],[19,[.62,.72,1.0],1],[24,[.62,.72,1.0],1]];
+  for(let i=0;i<K.length-1;i++){const a=K[i],b=K[i+1];if(h>=a[0]&&h<=b[0]){const k=(h-a[0])/(b[0]-a[0]);
+    const c=a[1].map((x,j)=>x+(b[1][j]-x)*k);const n=a[2]+(b[2]-a[2])*k;const g=1-.32*n;return [c.map(x=>x*g),n];}}
+  return [[1,.95,.86],0];}
+
+// なぞると太陽を動かす
+let off=[0,0],offT=[0,0],drag=null,lastTouch=-1e9;
+cv.addEventListener('pointerdown',e=>{if(window.APKit&&APKit.isUI&&APKit.isUI(e.clientX,e.clientY))return;
+  drag={x:e.clientX,y:e.clientY,o:offT.slice()};cv.setPointerCapture&&cv.setPointerCapture(e.pointerId);});
+cv.addEventListener('pointermove',e=>{if(!drag)return;const s=2.4/Math.max(innerWidth,innerHeight);
+  offT[0]=Math.max(-1.1,Math.min(1.1,drag.o[0]+(e.clientX-drag.x)*s));
+  offT[1]=Math.max(-.3,Math.min(.45,drag.o[1]-(e.clientY-drag.y)*s*.6));});
+function endDrag(){if(drag){drag=null;lastTouch=performance.now();}}
+cv.addEventListener('pointerup',endDrag);cv.addEventListener('pointercancel',endDrag);
+
+let wake=null;async function keepAwake(){try{if('wakeLock' in navigator&&document.visibilityState==='visible')wake=await navigator.wakeLock.request('screen');}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')keepAwake();});keepAwake();
+
+let fa=0,fn=0,ft=performance.now();
+function adapt(dt){if(RS_FIX)return;fa+=dt;fn++;if(performance.now()-ft<1500)return;
+  const ms=fa/fn;fa=0;fn=0;ft=performance.now();let n=RS;
+  if(ms>30&&RS>.4)n=RS-.06;else if(ms<16&&RS<.85)n=RS+.04;
+  if(n!==RS){RS=Math.round(n*100)/100;alloc();}}
+
+function pass(pr,tg,w,h){gl.useProgram(pr.p);gl.bindFramebuffer(gl.FRAMEBUFFER,tg?tg.f:null);gl.viewport(0,0,w,h);}
+function bindTex(i,t,l){gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,t);gl.uniform1i(l,i);}
+const t0=performance.now();let last=t0,frame=0;
+function loop(now){
+  const dt=Math.min(100,now-last);last=now;adapt(dt);
+  const t=(now-t0)/1000;
+  if(!drag&&now-lastTouch>3500){offT[0]*=.97;offT[1]*=.97;}
+  off[0]+=(offT[0]-off[0])*.1;off[1]+=(offT[1]-off[1])*.1;
+  const [az,el]=sunClock();const [sc,night]=sunColor();
+  const camZ=(t*.16+seed*30)%(3*400);
+  cur^=1;const S=T.scene[cur],PV=T.scene[cur^1];
+  pass(P.scene,S,S.w,S.h);const u=P.scene.u;
+  gl.uniform2f(u.uRes,S.w,S.h);gl.uniform1f(u.uT,t);gl.uniform1f(u.uCamZ,camZ);gl.uniform1f(u.uSeed,seed);
+  gl.uniform1f(u.uAz,az+off[0]);gl.uniform1f(u.uEl,Math.max(.2,el+off[1]));gl.uniform1f(u.uSun,cloud());
+  gl.uniform1f(u.uNight,night);gl.uniform3f(u.uSunCol,sc[0],sc[1],sc[2]);gl.uniform1f(u.uFrame,frame%997);
+  bindTex(0,PV.t,u.uPrev);gl.uniform1f(u.uBlend,(fresh||dt>50)?0:.5);fresh=false;
+  gl.drawArrays(gl.TRIANGLES,0,3);
+  // 光のにじみ
+  let src=S;
+  for(const [L,thr] of [[T.l1,.9],[T.l2,0]]){
+    const a=L[0],b=L[1];
+    pass(P.down,a,a.w,a.h);bindTex(0,src.t,P.down.u.uTex);gl.uniform2f(P.down.u.uTexel,1/src.w,1/src.h);gl.uniform2f(P.down.u.uOut,a.w,a.h);gl.uniform1f(P.down.u.uThr,thr);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    pass(P.blur,b,b.w,b.h);bindTex(0,a.t,P.blur.u.uTex);gl.uniform2f(P.blur.u.uDir,1/a.w,0);gl.uniform2f(P.blur.u.uSize,b.w,b.h);gl.drawArrays(gl.TRIANGLES,0,3);
+    pass(P.blur,a,a.w,a.h);bindTex(0,b.t,P.blur.u.uTex);gl.uniform2f(P.blur.u.uDir,0,1/a.h);gl.uniform2f(P.blur.u.uSize,a.w,a.h);gl.drawArrays(gl.TRIANGLES,0,3);
+    src=a;}
+  pass(P.comp,null,W,H);
+  bindTex(0,S.t,P.comp.u.uScene);bindTex(1,T.l1[0].t,P.comp.u.uB1);bindTex(2,T.l2[0].t,P.comp.u.uB2);
+  gl.uniform2f(P.comp.u.uRes,W,H);gl.uniform1f(P.comp.u.uExp,1.25+.25*night);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+  frame++;requestAnimationFrame(loop);}
+
+const hint=document.getElementById('hint');
+function showHint(s,ms){hint.innerHTML=s;hint.classList.add('on');setTimeout(()=>hint.classList.remove('on'),ms);}
+if(window.APKit)APKit.init({canvas:cv,gifName:'light-carpet-loop',clockFormat:'spec',dock:true,autoHide:true,fullscreenButton:false,
+  buttons:[{label:'✦',name:'mutate',onClick:function(){seed=Math.random()*10;APKit.toast&&APKit.toast('窓のガラスを組み直したよ');}}]});
+showHint('ステンドグラスを抜けた光が、床に色の絨毯を敷く。<br>太陽は時計に合わせて動き、毎分0秒に雲がよぎる。<br>なぞると太陽を動かせる',7000);
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
