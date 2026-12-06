@@ -73,6 +73,10 @@ vec3 tFl(vec2 uv,float lod){return FSI<.5?textureLod(uF,uv,lod).rgb:FSI<1.5?text
 vec3 tF0(vec2 uv){return FSI<.5?texture(uF,uv).rgb:FSI<1.5?texture(uF1,uv).rgb:texture(uF2,uv).rgb;}
 uniform float uA,uB,uMix,uRip,uT,uFR,uFloor,uSp;   // uSp: 窓どうしの間隔(窓は横にどこまでも並ぶ)
 uniform vec4 uGeo;   // ガラス幅, 高さ, 窓の中心の高さ(=ガラス座標での床), 紋の中心の奥行き
+// 時計(2026-12-06 おっちゃん「時計としてのアクションがない」→ 秒・分・時の3段): uClk.x=秒の光がいる窓の番号 y=秒の光の強さ z=分の鐘の強さ / uLS.x=月の角度で床の紋と光の筋がずれる量(時)
+uniform vec4 uClk;uniform vec2 uLS;
+float secG(float k){return (abs(k-uClk.x)<.5?uClk.y:0.)+(abs(k-uClk.x+1.)<.5?uClk.y*.2:0.);}   // 秒の光(いまの窓+1つ前の窓の残り)
+float wBoost(float k){return 1.+secG(k)*4.+uClk.z*2.6;}
 const float HB=1.6;
 const float WS=1.6;   // 窓の拡大率(2026-12-06 おっちゃん「上のステンドグラスがダサい。一つで大きくすれば？」→ 丸窓の列をやめて、窓を1本の大窓に。ガラスの柄と光の筋・床の紋は同じ、窓だけ大きい)
 float winX(float x){return floor(x/uSp+.5)*uSp;}   // いちばん近い窓の中心(横)
@@ -100,7 +104,7 @@ vec3 floorRaw(vec2 xz,float lod){
   return tFl(uv,lod);}
 // 光の束: 窓(λ=0)から床の紋(λ=1)へ。断面を窓の形から円へなめらかに変える(本物の光線の束の近似)
 vec3 shaft1(vec3 P){
-  float lam;vec3 C0=vec3(0,HB+(uGeo.z-HB)*WS,0),F0=vec3(0,0,uGeo.w),a=F0-C0;float L=length(a);vec3 A=a/L;
+  float lam;vec3 C0=vec3(0,HB+(uGeo.z-HB)*WS,0),F0=vec3(uLS.x,0,uGeo.w),a=F0-C0;float L=length(a);vec3 A=a/L;
   lam=dot(P-C0,A)/L;if(lam<0.||lam>1.)return vec3(0);
   vec3 ey=vec3(0,-A.z,A.y);           // 束の断面の「上」
   vec3 q3=P-C0-A*(lam*L);vec2 q=vec2(q3.x,dot(q3,ey));
@@ -115,7 +119,7 @@ vec3 shaft1(vec3 P){
   return m*mix(av*.12,fl*1.3,w);}   // 床に近いほど、紋の線が光の幕になって立ち上がる
 // 3つの窓は同じガラス・同じ光なので、光の束と床の紋は横にずれるだけで同じ形
 vec3 shaftAt(vec3 P){float k=floor(P.x/uSp+.5);vec3 c=vec3(k*uSp,0,0),o=vec3(uSp,0,0);
-  FSI=mod(k,3.);vec3 a=shaft1(P-c);FSI=mod(k+1.,3.);a+=shaft1(P-c-o);FSI=mod(k-1.,3.);a+=shaft1(P-c+o);return a;}
+  FSI=mod(k,3.);vec3 a=shaft1(P-c)*wBoost(k);FSI=mod(k+1.,3.);a+=shaft1(P-c-o)*wBoost(k+1.);FSI=mod(k-1.,3.);a+=shaft1(P-c+o)*wBoost(k-1.);return a;}
 `;
 const RAY_VS=`#version 300 es
 ${COMMON}
@@ -178,8 +182,8 @@ vec3 floorCol1(vec2 xz){
 // 高窓(丸窓)の光(2026-12-06 おっちゃん「上からも光がないと変だな」): 丸窓から床へ、下の窓と同じ紋が小さく落ちる
 const float HZ=6.2,HSC=.45;   // 高窓の光が床に落ちる奥行き、紋の縮み(下の窓の紋の約0.45倍)
 vec3 floorHi(vec2 xz){vec2 p=xz-vec2(winX(xz.x),0.);return floorCol1(vec2(p.x/HSC,(p.y-HZ)/HSC+uGeo.w))*(HIW?.7:0.);}
-vec3 floorCol(vec2 xz){float k=floor(xz.x/uSp+.5);vec2 c=vec2(k*uSp,0),o=vec2(uSp,0);
-  FSI=mod(k,3.);vec3 a=floorCol1(xz-c);FSI=mod(k+1.,3.);a+=floorCol1(xz-c-o);FSI=mod(k-1.,3.);a+=floorCol1(xz-c+o);
+vec3 floorCol(vec2 xz){xz.x-=uLS.x;float k=floor(xz.x/uSp+.5);vec2 c=vec2(k*uSp,0),o=vec2(uSp,0);
+  FSI=mod(k,3.);vec3 a=floorCol1(xz-c)*mix(1.,wBoost(k),.6);FSI=mod(k+1.,3.);a+=floorCol1(xz-c-o)*mix(1.,wBoost(k+1.),.6);FSI=mod(k-1.,3.);a+=floorCol1(xz-c+o)*mix(1.,wBoost(k-1.),.6);
   return a*.9+floorHi(xz);}
 // 高窓の光の束: 丸窓(OR)から床の小さな紋へ。横にはみ出さないので、いちばん近い窓の1本だけ数える
 vec3 shaftHi(vec3 P){
@@ -420,6 +424,7 @@ vec3 clearGlass(vec3 rd,vec3 G,float px){
   else c=see*1.6+moon*(.10+.10*up)*(.85+.3*hs(vec2(id,4.4)));
   // 窓を部屋でいちばん明るい光源に(2026-12-06): 外の月明かりがガラスを通ってあふれる。すりガラスほど白く光る
   c+=moon*(.10+.16*up)*(kind==2.?1.7:kind==1.?.9:kind==3.?1.1:.55)*(.85+.3*hs(vec2(id,6.6)));                                             // 透明・槌目: 夜空が透ける
+  c*=1.+uClk.z*2.6;c+=moon*(.5+.4*up)*secG(WK);   // 分の鐘でガラスが輝き、秒の光の窓は白く灯る
   if(kind==3.){vec2 b=q*55.;vec2 bi=floor(b),bf=fract(b)-.5;float hb=hs(bi+id);   // 泡: 小さな光の点
     c+=moon*.25*step(hs(bi+3.3),.12)*(1.-smoothstep(.06,.18,length(bf+(hb-.5)*.4)))*smoothstep(.006,.002,px);}
   // 面取り(ベベル): 鉛から2cmの帯が斜めに削れていて、角度しだいで光り、プリズムの虹が出る
@@ -649,7 +654,7 @@ float hh(float n){return fract(sin(n*12.9898+4.1)*43758.5453);}
 void main(){
   float id=float(gl_VertexID);
   float h1=hh(id),h2=hh(id+.31),h3=hh(id+.57),h4=hh(id+.83);
-  vec3 C0=vec3(0,HB+(uGeo.z-HB)*WS,0),F0=vec3(0,0,uGeo.w),a=F0-C0;float L=length(a);vec3 A=a/L,ey=vec3(0,-A.z,A.y);
+  vec3 C0=vec3(0,HB+(uGeo.z-HB)*WS,0),F0=vec3(uLS.x,0,uGeo.w),a=F0-C0;float L=length(a);vec3 A=a/L,ey=vec3(0,-A.z,A.y);
   float lam=fract(h1+uT*.004*(.5+h2));
   vec2 qn=sqrt(h2)*1.15*vec2(cos(6.2832*h3),sin(6.2832*h3));
   qn+=.06*vec2(sin(uT*.07+h4*9.),cos(uT*.06+h1*7.));
@@ -725,6 +730,15 @@ function stateAt(){
   const x=Math.min(1,e/TR);const m=x*x*(3-2*x);
   return {a,b,m,r:Math.sin(Math.PI*x)};}
 let skip=0,skipT=0,skipFrom=0;
+// 時計: 秒=光が1秒に1枚ずつ奥の窓へ(12枚で手前に戻る) / 分=00秒に全部の窓が鐘のように輝く(毎時0分は長く強く) / 時=月の角度で床の紋と光の筋がずれる(12時間で端から端へ)
+let clkCyc=-1,clkK0=0;
+function clock(eyeX){
+  const D=new Date(),sec=D.getSeconds()+D.getMilliseconds()/1000,mi=D.getMinutes(),hr=D.getHours();
+  const cyc=Math.floor(Date.now()/12000);if(cyc!==clkCyc){clkCyc=cyc;clkK0=Math.round(eyeX/3.4)+1;}
+  const ks=clkK0+Math.floor(sec)%12,gS=Math.exp(-(sec%1)*2.6);
+  const top=mi===0;let bell=Math.exp(-sec*(top?.4:.9))*(top?1.7:1)+Math.max(0,(sec-57)/3)*.25;
+  const lx=-1.3+2.6*(((hr%12)+mi/60)/12);
+  return {c:[ks,gS,bell,0],ls:[lx,0]};}
 
 // ---------- なぞる: 光が傾く ----------
 let tilt=[0,0],tiltT=[0,0],drag=null,lastTouch=-1e9;
@@ -813,12 +827,13 @@ function loop(now){
     gl.uniform2f(u.uRes,W,H);gl.uniform3f(u.uCam,...cm.eye);gl.uniform3f(u.uFw,...cm.fw);gl.uniform3f(u.uRt,...cm.rt);gl.uniform3f(u.uUp,...cm.up);
     gl.uniform3f(u.uIo,...io);gl.uniform1f(u.uFoc,cm.foc);gl.uniform1f(u.uExp,1.35);gl.uniform1f(u.uTint,TINT);
     gl.uniform1f(u.uFrame,frame%64);gl.uniform1f(u.uHaze,.042);
+    const ck=clock(cm.eye[0]);gl.uniform4f(u.uClk,...ck.c);gl.uniform2f(u.uLS,...ck.ls);
     gl.drawArrays(gl.TRIANGLES,0,3);
     // 4) 塵
     gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);
     gl.useProgram(P.dust.p);u=P.dust.u;setGlass(u,st,t);
     gl.uniform3f(u.uCam,...cm.eye);gl.uniform3f(u.uFw,...cm.fw);gl.uniform3f(u.uRt,...cm.rt);gl.uniform3f(u.uUp,...cm.up);
-    gl.uniform1f(u.uFoc,cm.foc);gl.uniform1f(u.uAsp,cm.asp);gl.uniform1f(u.uPx,H);gl.uniform1f(u.uDust,.9);
+    gl.uniform1f(u.uFoc,cm.foc);gl.uniform1f(u.uAsp,cm.asp);gl.uniform1f(u.uPx,H);gl.uniform1f(u.uDust,.9);gl.uniform4f(u.uClk,...ck.c);gl.uniform2f(u.uLS,...ck.ls);
     gl.drawArrays(gl.POINTS,0,QL[ql][2]);
     gl.disable(gl.BLEND);
   }
