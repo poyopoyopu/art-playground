@@ -296,6 +296,41 @@ vec3 stained(vec3 rd,vec3 G,float px){
   float lw=.004+px*.6,lm=smoothstep(lw,lw+.0025+px,s.a);
   vec3 lead=vec3(.004,.004,.006)+c*.3*(1.-smoothstep(0.,lw,s.a))*0.+c*.22*smoothstep(lw*.3,lw,s.a);   // 鉛の縁に光がにじむ
   return mix(lead,c,lm);}
+
+// 透明のステンドグラス(2026-12-06 B案): 色の無いガラスを鉛で組む。1枚ずつ種類が違う
+// (透明=夜空と星が透ける / 槌目=ゆがんで透ける / すりガラス=月明かりでぼうっと光る / 泡入り)。
+// 縁は面取り(ベベル)で、プリズムになって虹色にきらめく。色は光の分かれだけで出る
+vec3 clearGlass(vec3 rd,vec3 G,float px){
+  vec2 q=vec2(G.x,G.y-HB);float id;vec4 s=stain(q,id);
+  if(s.a<0.)return vec3(.03,.032,.045)*(.6+.7*fbm(vec3(q*9.,4.)))*(.8+.4*smoothstep(.5,3.,q.y));   // 石の飾り枠
+  float h=hs(vec2(id,2.7)),kind=h<.38?0.:h<.62?1.:h<.86?2.:3.;
+  // 1枚ごとに少し傾いたガラス。槌目は細かくうねる
+  vec2 tl=(vec2(hs(vec2(id,5.1)),hs(vec2(id,8.3)))-.5)*.05;
+  if(kind==1.)tl+=(vec2(fbm(vec3(q*38.,id)),fbm(vec3(q*38.+7.,id)))-.5)*.12;
+  vec3 r2=normalize(rd+vec3(tl,0.));
+  vec3 see=windowLook(r2,G);
+  float up=smoothstep(0.,3.2,q.y);
+  vec3 moon=vec3(.62,.70,.95);
+  vec3 c;
+  if(kind==2.)c=moon*(.34+.22*up)*(.8+.4*fbm(vec3(q*20.,id)))+see*.3;        // すりガラス: 月明かりで面がぼうっと光る
+  else c=see*1.6+moon*(.10+.10*up)*(.85+.3*hs(vec2(id,4.4)));                                             // 透明・槌目: 夜空が透ける
+  if(kind==3.){vec2 b=q*55.;vec2 bi=floor(b),bf=fract(b)-.5;float hb=hs(bi+id);   // 泡: 小さな光の点
+    c+=moon*.25*step(hs(bi+3.3),.12)*(1.-smoothstep(.06,.18,length(bf+(hb-.5)*.4)))*smoothstep(.006,.002,px);}
+  // 面取り(ベベル): 鉛から2cmの帯が斜めに削れていて、角度しだいで光り、プリズムの虹が出る
+  const float BW=.022;
+  if(s.a<BW*1.3){
+    float e=.004,i2,i3;vec2 gr=vec2(stain(q+vec2(e,0),i2).a-s.a,stain(q+vec2(0,e),i3).a-s.a)/e;
+    vec2 nd=normalize(gr+1e-5);
+    float ang=dot(nd,normalize(vec2(-.4,.9)+.25*vec2(sin(uT*.13),cos(uT*.11))));   // 月の向きと、ほんの少しの揺らぎ
+    float band=smoothstep(BW*1.25,BW*.6,s.a)*smoothstep(.002,.006,s.a);
+    float gl=pow(max(0.,ang),3.)*band;
+    vec3 rb=clamp(abs(fract(s.a/BW*.9+ang*.6+id*.13+vec3(0.,.667,.333))*6.-3.)-1.,0.,1.);   // 虹
+    c+=(moon*.6+rb*1.1)*gl+moon*.09*band;
+  }
+  c*=.75+.35*smoothstep(0.,.03,s.a)*(1.-step(1.5,kind)*step(kind,2.5)*.3);
+  float lw=.0045+px*.6,lm=smoothstep(lw,lw+.0025+px,s.a);
+  vec3 lead=vec3(.004,.004,.006)+c*.2*smoothstep(lw*.3,lw,s.a);
+  return mix(lead,c,lm);}
 // 天井の面に固定した宇宙(カメラが進むと天井ごと流れる = 室内に見える)。q: (奥行き方向, 弧の長さ)
 vec3 ceilArt(vec2 q,float px){
   vec3 d=vec3(q*.34,.7);
@@ -349,7 +384,7 @@ vec3 lines3(vec3 P,vec3 n,vec2 w,float px,float kind){
     L=max(L,max(max(hair(P.y-.32,100.,px,.7),hair(P.y-.5,100.,px,.5)),max(hair(P.y-(HS-.5),100.,px,.5),hair(P.y-(HS-.32),100.,px,.7)))*1.6);
     D=dots(w,.12,px,.2);
   }else{
-    L=max(hair(w.x,1.,px,.4),hair(w.y,1.,px,.4))*.18;
+    L=0.;   // 床のタイル線は外した(2026-12-06 おっちゃん判断)
     D=dots(w,.22,px,.12)*.4;
   }
   vec3 ir=hue(.58+.18*sin(P.z*.31+P.y*.23)+.12*sin(P.x*.7-P.y*.17))*.8+.25;
@@ -387,17 +422,17 @@ void main(){
     vec3 r=reflect(rd,n);
     if(r.z<0.){float tr=-P.z/r.z;vec3 W=P+r*tr;
       float wx=winX(W.x);
-      if(archSD(W.x-wx,W.y-HB)<0.){float fz=.04+.6*pow(1.-max(0.,-dot(rd,n)),5.);c+=stained(r,W-vec3(wx,0,0),(t+tr)*pxa*2.)*fz;}}
+      if(archSD(W.x-wx,W.y-HB)<0.){float fz=.04+.6*pow(1.-max(0.,-dot(rd,n)),5.);c+=clearGlass(r,W-vec3(wx,0,0),(t+tr)*pxa*2.)*fz;}}
   }else if(kind==1){
     float wx=winX(P.x);vec2 wq=vec2(P.x-wx,P.y-HB);float sd=archSD(wq.x,wq.y);float fade=exp(-max(0.,t-14.)*.07);
-vec3 gcol=mix(mix(vec3(.10,.22,1.),vec3(.9,.15,.3),.25+.25*sin(wq.y*2.3)),vec3(.6,.2,.9),smoothstep(1.6,2.8,wq.y))+vec3(1.,.6,.1)*.25*smoothstep(2.4,3.,wq.y);
-float halo=exp(-max(0.,sd)*4.)*.09+exp(-max(0.,sd)*1.2)*.025;
+vec3 gcol=vec3(.45,.55,.95)+vec3(.3,.2,.4)*smoothstep(1.6,2.8,wq.y)*.3;   // 透明ガラスなので、月明かりの白っぽい青
+float halo=exp(-max(0.,sd)*4.)*.12+exp(-max(0.,sd)*1.2)*.035;
 vec3 av=textureLod(uF,vec2(.5),7.5).rgb;
-// 黒大理石: 大きな雲のような濃淡+金の筋(太い筋と細い筋)。継ぎ目の線は無し
+// 磨いた黒い石: 大きな雲のような濃淡だけ(筋も継ぎ目の線も無し)
 float vn1=fbm(vec3(P.x*.45+P.y*.2,P.y*.5,3.)),cloud=fbm(vec3(P.xy*.22,9.));
 float vf=fbm(vec3(P.xy*.55+vn1*1.8,7.)),vein=1.-smoothstep(0.,.012,abs(vf-.5)),veinS=1.-smoothstep(.01,.06,abs(vf-.5));
 float vein2=1.-smoothstep(0.,.006,abs(fbm(vec3(P.xy*1.6+vn1*2.6,11.))-.5));
-vec3 marble=mix(vec3(.006,.007,.013),vec3(.016,.014,.022),cloud)*(.7+.6*vn1)+vec3(.85,.62,.28)*(vein*.06+veinS*.008+vein2*.018);
+vec3 marble=mix(vec3(.006,.007,.013),vec3(.015,.013,.022),cloud)*(.8+.4*vn1);   // 金の筋は「ダサい」(おっちゃん、iPhoneで確認)ので外した。磨いた黒い石の濃淡だけ
 // 磨いた石: 床の光の紋がうっすら映り込む(赤・緑・青で少しずらす)
 vec3 rr=reflect(rd,n),refl=vec3(0);
 if(rr.y<0.){float th=-P.y/rr.y;vec2 fq=P.xz+rr.xz*th;refl=floorCol(fq)*(.10+.5*pow(1.-max(0.,-dot(rd,n)),4.));}
@@ -405,7 +440,7 @@ vec3 wallC=(marble*(1.+halo*5.)+gcol*halo*.8+refl+av*exp(-P.y*1.1)*.015)*fade;
     const float DP=.16;
     if(sd<0.){
       float tb=(-DP-ro.z)/rd.z;vec3 G=ro+rd*tb;
-      if(archSD(G.x-wx,G.y-HB)<0.)c=stained(rd,G-vec3(wx,0,0),tb*pxa/max(.1,abs(rd.z)))*fade;
+      if(archSD(G.x-wx,G.y-HB)<0.)c=clearGlass(rd,G-vec3(wx,0,0),tb*pxa/max(.1,abs(rd.z)))*fade;
       else{
         float lo=t,hi=tb;for(int i=0;i<14;i++){float m=.5*(lo+hi);vec3 X=ro+rd*m;if(archSD(X.x-wx,X.y-HB)<0.)lo=m;else hi=m;}
         vec3 X=ro+rd*lo;vec2 q=vec2(X.x-wx,X.y-HB);float e=.01;
@@ -428,13 +463,13 @@ vec3 wallC=(marble*(1.+halo*5.)+gcol*halo*.8+refl+av*exp(-P.y*1.1)*.015)*fade;
     vec2 w=P.xz,g=vec2(0);
     for(int i=0;i<4;i++){float f=float(i),an=f*2.4+.6,k=1.7+f*1.15;vec2 d=vec2(cos(an),sin(an));
       g+=d*cos(dot(w,d)*k+uT*(.35+.12*f)+f*1.7)*(.02/(1.+f*.5));}
-    g*=exp(-max(0.,t-10.)*.08);   // 遠くは静かに(ちらつき防止)
+    g*=.5*exp(-max(0.,t-10.)*.08);   // 遠くは静かに(ちらつき防止)
     vec3 m=vec3(0);
     for(int i=0;i<3;i++){
       vec2 gg=g*(1.+.09*float(i-1));vec3 rr=reflect(rd,normalize(vec3(gg.x,-1.,gg.y)));
       float th=-P.y/min(-.02,rr.y);vec2 q=P.xz+rr.xz*th;q.y=uGeo.w+(q.y-3.2)*.38;   // 横に広げて映す(天井いっぱいに光の帯)
       m[i]=floorCol(q)[i];}
-    c=(m*.65+vec3(.002,.003,.007))*exp(-max(0.,t-18.)*.06);
+    c=(m*.16+vec3(.002,.003,.007))*exp(-max(0.,t-18.)*.06);   // 天井は静かに(主役は窓と床)
     c+=vec3(.45,.4,.75)*max(hair(P.z-.05,100.,px,.8),hair(P.z-(VD-.05),100.,px,.8))*.16*exp(-max(0.,t-14.)*.07);   // 壁との境目
   }else if(kind==5){
     // 向かいの壁: 窓は無し。床の光の照り返しで面が見えて、柱割りのような縦の目地と、上下の帯がある
