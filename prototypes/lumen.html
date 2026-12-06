@@ -248,6 +248,8 @@ float winVar(float k){return fract(sin(k*91.7+3.1)*43758.5453);}
 vec4 stain(vec2 q,out float id){
   const float HW=.8,R=1.089,YS=1.94,BW=.085;
   float sd=archSD(q.x,q.y);id=0.;
+  // 窓の骨組み(2026-12-06 おっちゃん「中も基本同じ形だからつまらん」): 0=2本+ばら窓 1=3本+ばら窓 2=1本の大きな尖頭窓 3=大きなばら窓+低い2本
+  float LAY=floor(fract(WV*5.17)*4.);
   // 外周の縁取り: ルビーと金を交互に、ルビーには白い真珠
   if(sd>-BW){
     float s=q.y<YS?q.y:YS+R*atan(q.y-YS,abs(q.x)-(HW-R));
@@ -257,8 +259,8 @@ vec4 stain(vec2 q,out float id){
     if(mod(k,2.)<1.){float pd=length(vec2(f,sd+BW*.5));ld=min(ld,abs(pd-.022));if(pd<.022){c=WH;id+=200.;}}
     return vec4(c,ld);}
   // ばら窓
-  vec2 c=q-vec2(0,2.39);float r=length(c),a=atan(c.y,c.x);
-  if(r<.5){
+  float RS=LAY>2.5?1.2:1.;vec2 c=(q-vec2(0,LAY>2.5?2.2:2.39))/RS;float r=length(c),a=atan(c.y,c.x);
+  if(r<.5&&(LAY<1.5||LAY>2.5)){
     float v1=fract(WV*7.31),nI=v1<.33?5.:v1<.66?6.:8.,nL=v1<.33?10.:v1<.66?12.:16.,lr=.065*12./nL*(v1>.66?1.25:1.);
     // 2026-12-06 作り込み(おっちゃん「上手い具合美しく」): 外周に石の輪+真珠の輪、内側に放射状の石の桟と同心の石の輪
     if(r>.455){
@@ -284,10 +286,14 @@ vec4 stain(vec2 q,out float id){
     if(r>=.08)ld=min(ld,(.5-abs(fract(s)-.5))*6.28318*r/n);
     return vec4(col,ld);}
   // 2本のランセット
-  const float LX=.375,LH=.28,LY=1.395;
+  float LX=.375,LH=.28,LY=LAY>2.5?1.:1.395;
+  if(LAY>1.5&&LAY<2.5){LX=0.;LH=.58;LY=2.;}
   vec2 p=vec2(abs(q.x)-LX,q.y);float ls=lanSD(p,LH,LY),side=step(0.,q.x);
+  if(LAY>.5&&LAY<1.5){   // 3本: 真ん中が高い
+    vec2 p1=q;float l1=lanSD(p1,.19,1.5);vec2 p2=vec2(abs(q.x)-.5,q.y);float l2=lanSD(p2,.19,1.3);
+    if(l1<l2){p=p1;ls=l1;side=2.;}else{p=p2;ls=l2;}}
   if(ls>0.){ // 石の飾り枠に開けた小さな丸窓(四つ葉)
-    vec2 o=vec2(abs(q.x),q.y),oc=o.x<.3?vec2(0,1.72):vec2(.6,2.08);float rr=o.x<.3?.075:.065,od=length(o-oc);
+    vec2 o=vec2(abs(q.x),q.y),oc=o.x<.3?vec2(0,LAY>.5?9.:1.72):vec2(.6,LAY>2.5?1.62:2.08);float rr=o.x<.3?.075:.065,od=length(o-oc);
     if(od<rr){float s=atan(o.y-oc.y,(q.x-oc.x*sign(q.x)))/6.28318*4.+.5;id=1500.+floor(s)+oc.x*9.+side*3.;
       float ld=min(rr-od,(.5-abs(fract(s)-.5))*6.28318*od/4.);vec3 col=od<.025?GO:mod(floor(s),2.)<1.?RU:CB;
       if(od<.025){ld=.025-od;id+=40.;}else ld=min(ld,od-.025);
@@ -298,8 +304,12 @@ vec4 stain(vec2 q,out float id){
     float ld=min(min(-ls,.045+ls),.035-abs(f));vec3 col=mod(k,2.)<1.?GO:EM;
     float pd=length(vec2(f,ls+.0225));ld=min(ld,abs(pd-.016));if(pd<.016){col=WH;id+=100.;}
     return vec4(col,ld);}
-  float v2=fract(WV*13.73),three=step(.5,v2),MR=three>.5?.165:.215,sc=MR/.215;
-  float mc=three>.5?clamp(.45+.37*floor((p.y-.45)/.37+.5),.45,1.19):clamp(.5+.7*floor((p.y-.5)/.7+.5),.5,1.2),md=length(p-vec2(0,mc));
+  float v2=fract(WV*13.73),three=step(.5,v2),MR=three>.5?.165:.215;
+  float MX=LAY>2.5?.72:LAY>1.5?2.35:1.2;
+  if(LAY>.5&&LAY<1.5)MR=.14;
+  if(LAY>1.5&&LAY<2.5)MR=three>.5?.3:.4;
+  float sc=MR/.215,stp=MR*(three>.5?2.25:3.26);
+  float mc=clamp(.5+stp*floor((p.y-.5)/stp+.5),.5,MX),md=length(p-vec2(0,mc));
   float nP=fract(v2*2.)<.33?6.:fract(v2*2.)<.66?8.:12.;
   if(md<MR){ // メダイヨン: 花びら(数は窓ごと)
     float aa=atan(p.y-mc,p.x),ld=MR-md,n,s;vec3 col;float b=mc*7.+side*30.;
