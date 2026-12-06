@@ -259,9 +259,16 @@ vec4 stain(vec2 q,out float id){
   // ばら窓
   vec2 c=q-vec2(0,2.39);float r=length(c),a=atan(c.y,c.x);
   if(r<.5){
-    if(r>.46)return vec4(0,0,0,-1);
-    float ld=.46-r,n,s;vec3 col;
     float v1=fract(WV*7.31),nI=v1<.33?5.:v1<.66?6.:8.,nL=v1<.33?10.:v1<.66?12.:16.,lr=.065*12./nL*(v1>.66?1.25:1.);
+    // 2026-12-06 作り込み(おっちゃん「上手い具合美しく」): 外周に石の輪+真珠の輪、内側に放射状の石の桟と同心の石の輪
+    if(r>.455){
+      if(r<.474)return vec4(0,0,0,-max(1e-4,min(r-.455,.474-r)));
+      const float NPL=90.;float sp=a/6.28318*NPL,kp=floor(sp);vec2 pc=.487*vec2(cos((kp+.5)*6.28318/NPL),sin((kp+.5)*6.28318/NPL));float pd=length(c-pc);
+      if(pd<.0105){id=450.+kp;return vec4(WH,.0105-pd);}
+      return vec4(0,0,0,-max(1e-4,min(pd-.0105,r-.474)));}
+    {float sN=a/6.28318*nI,fN=fract(sN),dsp=min(fN,1.-fN)*6.28318*r/nI,rg=min(abs(r-.2),abs(r-.3)),bd=min(dsp,rg);
+     if(r>.085&&bd<.0085)return vec4(0,0,0,-max(1e-4,.0085-bd));}
+    float ld=.455-r,n,s;vec3 col;
     if(r<.08){n=nI;s=a/6.28318*n;col=GO;id=300.+floor(s);ld=min(ld,.08-r);}
     else if(r<.2){n=nI;s=a/6.28318*n;id=310.+floor(s);col=mod(floor(s),2.)<1.?RU:PU;ld=min(ld,min(r-.08,.2-r));
       float pd=length(c-.14*vec2(cos((floor(s)+.5)*6.28318/n),sin((floor(s)+.5)*6.28318/n)));   // 花びらの中の白い玉
@@ -285,7 +292,7 @@ vec4 stain(vec2 q,out float id){
       float ld=min(rr-od,(.5-abs(fract(s)-.5))*6.28318*od/4.);vec3 col=od<.025?GO:mod(floor(s),2.)<1.?RU:CB;
       if(od<.025){ld=.025-od;id+=40.;}else ld=min(ld,od-.025);
       return vec4(col,ld);}
-    return vec4(0,0,0,-1);}
+    return vec4(0,0,0,-max(1e-4,min(min(ls,r-.5),min(od-rr,-sd-BW))));}
   if(ls>-.045){ // ランセットの縁: 金と白の玉
     float s=p.y+max(0.,p.y-LY)*1.6;float k=floor(s/.07),f=(fract(s/.07)-.5)*.07;id=500.+k+side*60.;
     float ld=min(min(-ls,.045+ls),.035-abs(f));vec3 col=mod(k,2.)<1.?GO:EM;
@@ -336,7 +343,18 @@ vec3 stained(vec3 rd,vec3 G,float px){
 // 縁は面取り(ベベル)で、プリズムになって虹色にきらめく。色は光の分かれだけで出る
 vec3 clearGlass(vec3 rd,vec3 G,float px){
   vec2 q=vec2(G.x,G.y-HB);float id;vec4 s=stain(q,id);
-  if(s.a<0.)return vec3(.03,.032,.045)*(.6+.7*fbm(vec3(q*9.,4.)))*(.8+.4*smoothstep(.5,3.,q.y));   // 石の飾り枠
+  if(s.a<0.){   // 石の飾り枠(2026-12-06 作り込み): 角の面取りが月明かりで光り、反対側は陰。太い所には刻み線。ガラスのきわは光がにじむ
+    float d=-s.a,e=.004,i2,i3;
+    vec2 gr=vec2(max(0.,-stain(q+vec2(e,0),i2).a)-d,max(0.,-stain(q+vec2(0,e),i3).a)-d)/e;
+    vec2 nd=-normalize(gr+1e-5);
+    float lit=dot(nd,normalize(vec2(-.4,.9))),slope=1.-smoothstep(.01,.028,d);
+    vec3 base=vec3(.03,.032,.045)*(.6+.7*fbm(vec3(q*9.,4.)))*(.8+.4*smoothstep(.5,3.,q.y));
+    vec3 moon=vec3(.62,.70,.95);
+    vec3 c=base*(1.+slope*lit*2.2)+moon*slope*pow(max(0.,lit),2.)*.12;
+    c*=1.-.55*(1.-smoothstep(.0012,.0012+1.5*px,abs(d-.036)))*step(.05,d+.014*step(.036,d));   // 刻み線
+    c*=.7+.3*smoothstep(.04,.12,d)+.3*(1.-smoothstep(.0,.04,d));   // 太い石の中ほどは少し沈む
+    c+=moon*.05*exp(-d*140.);   // ガラスのきわの光のにじみ
+    return c;}
   float h=hs(vec2(id,2.7)),kind=h<.38?0.:h<.62?1.:h<.86?2.:3.;
   // 1枚ごとに少し傾いたガラス。槌目は細かくうねる
   vec2 tl=(vec2(hs(vec2(id,5.1)),hs(vec2(id,8.3)))-.5)*.05;
