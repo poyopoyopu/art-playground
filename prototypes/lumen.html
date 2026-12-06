@@ -149,7 +149,8 @@ ${COMMON}
 uniform vec2 uRes;uniform vec3 uCam,uFw,uRt,uUp,uIo;uniform float uFoc,uExp,uTint,uFrame,uHaze;
 out vec4 o;
 const float VD=8.8,VR=4.857,VY=3.543;   // 部屋の奥行き(向かいの壁まで)、丸天井の円の半径と中心の高さ
-const float RW=3.6,HS=5.6,HC=7.6,PI=3.14159265;   // 横の壁(±RW)、壁の上端、棟の高さ
+const float RW=3.6,HS=7.4,HC=7.6,PI=3.14159265;   // 横の壁(±RW)、壁の上端(2026-12-06 高窓の列を足すので5.6→7.4)、棟の高さ
+const float OY=6.15,OR=.52;   // 高窓(丸いばら窓)の中心の高さと半径。おっちゃん「上がちょいと寂しい」
 vec3 hue(float h){return clamp(abs(fract(h+vec3(0.,2./3.,1./3.))*6.-3.)-1.,0.,1.);}
 float hs(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 // 床の光(段階1の見せ方と同じ: 紋の線だけを光らせ、まわりに淡いにじみ)
@@ -220,6 +221,9 @@ const vec3 CB=vec3(.05,.15,.80),DB=vec3(.02,.05,.42),RU=vec3(.82,.03,.07),GO=vec
 float lanSD(vec2 p,float hw,float ys){
   float d=p.y<ys?abs(p.x)-hw:max(length(p-vec2(-hw,ys)),length(p-vec2(hw,ys)))-2.*hw;
   return max(d,.1-p.y);}
+// 窓ごとの柄の違い(2026-12-06 おっちゃん「ステンドグラスの形が同じなのがつまらん」)。0〜1、窓の番号から決める
+float WV=0.;
+float winVar(float k){return fract(sin(k*91.7+3.1)*43758.5453);}
 // rgb:色 a:鉛までの距離(m、石の部分は負) id:ガラス1枚ごとの番号
 vec4 stain(vec2 q,out float id){
   const float HW=.8,R=1.089,YS=1.94,BW=.085;
@@ -237,17 +241,18 @@ vec4 stain(vec2 q,out float id){
   if(r<.5){
     if(r>.46)return vec4(0,0,0,-1);
     float ld=.46-r,n,s;vec3 col;
-    if(r<.08){n=6.;s=a/6.28318*n;col=GO;id=300.+floor(s);ld=min(ld,.08-r);}
-    else if(r<.2){n=6.;s=a/6.28318*n;id=310.+floor(s);col=mod(floor(s),2.)<1.?RU:PU;ld=min(ld,min(r-.08,.2-r));
+    float v1=fract(WV*7.31),nI=v1<.33?5.:v1<.66?6.:8.,nL=v1<.33?10.:v1<.66?12.:16.,lr=.065*12./nL*(v1>.66?1.25:1.);
+    if(r<.08){n=nI;s=a/6.28318*n;col=GO;id=300.+floor(s);ld=min(ld,.08-r);}
+    else if(r<.2){n=nI;s=a/6.28318*n;id=310.+floor(s);col=mod(floor(s),2.)<1.?RU:PU;ld=min(ld,min(r-.08,.2-r));
       float pd=length(c-.14*vec2(cos((floor(s)+.5)*6.28318/n),sin((floor(s)+.5)*6.28318/n)));   // 花びらの中の白い玉
       ld=min(ld,abs(pd-.03));if(pd<.03){col=WH;id+=20.;}}
-    else if(r<.3){n=12.;s=a/6.28318*n+.5;id=340.+floor(s);col=mod(floor(s),2.)<1.?CB:EM;ld=min(ld,min(r-.2,.3-r));}
+    else if(r<.3){n=nI*2.;s=a/6.28318*n+.5;id=340.+floor(s);col=mod(floor(s),2.)<1.?CB:EM;ld=min(ld,min(r-.2,.3-r));}
     else{ // 12枚の丸い葉(フォイル)と、そのあいだの青
-      n=12.;s=a/6.28318*n;float k=floor(s);vec2 lc=.385*vec2(cos((k+.5)*6.28318/n),sin((k+.5)*6.28318/n));
+      n=nL;s=a/6.28318*n;float k=floor(s);vec2 lc=.385*vec2(cos((k+.5)*6.28318/n),sin((k+.5)*6.28318/n));
       float ldd=length(c-lc);id=370.+k;
-      if(ldd<.065){col=mod(k,2.)<1.?GO:RU;ld=min(ld,.065-ldd);
-        if(ldd<.03){col=mod(k,2.)<1.?RU:GO;id+=30.;ld=min(ld,abs(ldd-.03));}}
-      else{s=a/6.28318*24.;id=400.+floor(s);col=mod(floor(s),2.)<1.?DB:CB;ld=min(min(ld,r-.3),min(ldd-.065,(.5-abs(fract(s)-.5))*6.28318*r/24.));}
+      if(ldd<lr){col=mod(k,2.)<1.?GO:RU;ld=min(ld,lr-ldd);
+        if(ldd<lr*.46){col=mod(k,2.)<1.?RU:GO;id+=30.;ld=min(ld,abs(ldd-lr*.46));}}
+      else{s=a/6.28318*nL*2.;id=400.+floor(s);col=mod(floor(s),2.)<1.?DB:CB;ld=min(min(ld,r-.3),min(ldd-lr,(.5-abs(fract(s)-.5))*6.28318*r/(nL*2.)));}
       return vec4(col,ld);}
     if(r>=.08)ld=min(ld,(.5-abs(fract(s)-.5))*6.28318*r/n);
     return vec4(col,ld);}
@@ -266,19 +271,28 @@ vec4 stain(vec2 q,out float id){
     float ld=min(min(-ls,.045+ls),.035-abs(f));vec3 col=mod(k,2.)<1.?GO:EM;
     float pd=length(vec2(f,ls+.0225));ld=min(ld,abs(pd-.016));if(pd<.016){col=WH;id+=100.;}
     return vec4(col,ld);}
-  float mc=clamp(.5+.7*floor((p.y-.5)/.7+.5),.5,1.2),md=length(p-vec2(0,mc));
-  if(md<.215){ // メダイヨン: 8枚の花びら
-    float aa=atan(p.y-mc,p.x),ld=.215-md,n,s;vec3 col;float b=mc*7.+side*30.;
-    if(md<.06){col=GO;id=700.+b;ld=min(ld,.06-md);}
-    else if(md<.15){n=8.;s=aa/6.28318*n;id=710.+b+floor(s);col=mod(floor(s),2.)<1.?RU:WH*vec3(.95,.8,.6);
-      ld=min(ld,min(md-.06,.15-md));ld=min(ld,(.5-abs(fract(s)-.5))*6.28318*md/n);}
-    else{n=16.;s=aa/6.28318*n+.5;id=740.+b+floor(s);col=mod(floor(s),2.)<1.?TQ:PU;
-      ld=min(ld,md-.15);ld=min(ld,(.5-abs(fract(s)-.5))*6.28318*md/n);}
+  float v2=fract(WV*13.73),three=step(.5,v2),MR=three>.5?.165:.215,sc=MR/.215;
+  float mc=three>.5?clamp(.45+.37*floor((p.y-.45)/.37+.5),.45,1.19):clamp(.5+.7*floor((p.y-.5)/.7+.5),.5,1.2),md=length(p-vec2(0,mc));
+  float nP=fract(v2*2.)<.33?6.:fract(v2*2.)<.66?8.:12.;
+  if(md<MR){ // メダイヨン: 花びら(数は窓ごと)
+    float aa=atan(p.y-mc,p.x),ld=MR-md,n,s;vec3 col;float b=mc*7.+side*30.;
+    if(md<.06*sc){col=GO;id=700.+b;ld=min(ld,.06*sc-md);}
+    else if(md<.15*sc){n=nP;s=aa/6.28318*n;id=710.+b+floor(s);col=mod(floor(s),2.)<1.?RU:WH*vec3(.95,.8,.6);
+      ld=min(ld,min(md-.06*sc,.15*sc-md));ld=min(ld,(.5-abs(fract(s)-.5))*6.28318*md/n);}
+    else{n=nP*2.;s=aa/6.28318*n+.5;id=740.+b+floor(s);col=mod(floor(s),2.)<1.?TQ:PU;
+      ld=min(ld,md-.15*sc);ld=min(ld,(.5-abs(fract(s)-.5))*6.28318*md/n);}
     return vec4(col,ld);}
-  // まわりは深い青の菱形モザイク(ところどころ赤)
-  vec2 d=vec2(p.x+p.y*.7,p.x-p.y*.7)/.12,i=floor(d),f=fract(d);
-  id=900.+i.x*7.+i.y*13.+side*500.;
-  float ld=min(min(f.x,1.-f.x),min(f.y,1.-f.y))*.08;ld=min(ld,md-.215);
+  // まわりの地模様: 窓ごとに 菱形 / 格子 / 丸ガラス / うろこ
+  float bt=floor(fract(WV*3.97)*4.),ld;vec2 i;
+  if(bt<.5){vec2 d=vec2(p.x+p.y*.7,p.x-p.y*.7)/.12,f=fract(d);i=floor(d);ld=min(min(f.x,1.-f.x),min(f.y,1.-f.y))*.08;}
+  else if(bt<1.5){vec2 d=p/vec2(.095,.13),f=fract(d);i=floor(d);ld=min(min(f.x,1.-f.x)*.095,min(f.y,1.-f.y)*.13);}
+  else if(bt<2.5){ // 丸ガラス(ロンデル): ずらした列に丸を並べる
+    float rh=.085;float row=floor(p.y/rh);vec2 g=vec2(p.x/.098+.5*mod(row,2.),p.y/rh);i=vec2(floor(g.x),row);
+    vec2 f=(fract(g)-.5)*vec2(.098,rh);float dd=length(f);ld=abs(dd-.04);if(dd<.04){i+=.5;ld=min(ld,abs(dd-.013));}}
+  else{ // うろこ: 下向きの半円を半分ずらして重ねる
+    float rh=.07;float row=floor(p.y/rh);float xx=p.x/.12+.5*mod(row,2.);i=vec2(floor(xx),row);
+    vec2 f=vec2((fract(xx)-.5)*.12,fract(p.y/rh)*rh);ld=min(abs(length(f-vec2(0,rh))-.06),f.y);}
+  id=900.+i.x*7.+i.y*13.+side*500.+bt*1000.;ld=min(ld,md-MR);
   vec3 col=hs(i+side*9.+.7)<.18?RU:hs(i+3.3)<.5?CB:DB*1.25;
   return vec4(col,ld);}
 vec3 stained(vec3 rd,vec3 G,float px){
@@ -422,11 +436,12 @@ void main(){
     vec3 r=reflect(rd,n);
     if(r.z<0.){float tr=-P.z/r.z;vec3 W=P+r*tr;
       float wx=winX(W.x);
-      if(archSD(W.x-wx,W.y-HB)<0.){float fz=.04+.6*pow(1.-max(0.,-dot(rd,n)),5.);c+=clearGlass(r,W-vec3(wx,0,0),(t+tr)*pxa*2.)*fz;}}
+      if(archSD(W.x-wx,W.y-HB)<0.){WV=winVar(floor(W.x/uSp+.5));float fz=.04+.6*pow(1.-max(0.,-dot(rd,n)),5.);c+=clearGlass(r,W-vec3(wx,0,0),(t+tr)*pxa*2.)*fz;}}
   }else if(kind==1){
     float wx=winX(P.x);vec2 wq=vec2(P.x-wx,P.y-HB);float sd=archSD(wq.x,wq.y);float fade=exp(-max(0.,t-14.)*.07);
 vec3 gcol=vec3(.45,.55,.95)+vec3(.3,.2,.4)*smoothstep(1.6,2.8,wq.y)*.3;   // 透明ガラスなので、月明かりの白っぽい青
-float halo=exp(-max(0.,sd)*4.)*.12+exp(-max(0.,sd)*1.2)*.035;
+float od=length(vec2(P.x-wx,P.y-OY))-OR,hd=min(sd,od*1.3);
+float halo=exp(-max(0.,hd)*4.)*.12+exp(-max(0.,hd)*1.2)*.035;
 vec3 av=textureLod(uF,vec2(.5),7.5).rgb;
 // 磨いた黒い石: 大きな雲のような濃淡だけ(筋も継ぎ目の線も無し)
 float vn1=fbm(vec3(P.x*.45+P.y*.2,P.y*.5,3.)),cloud=fbm(vec3(P.xy*.22,9.));
@@ -440,7 +455,7 @@ vec3 wallC=(marble*(1.+halo*5.)+gcol*halo*.8+refl+av*exp(-P.y*1.1)*.015)*fade;
     const float DP=.16;
     if(sd<0.){
       float tb=(-DP-ro.z)/rd.z;vec3 G=ro+rd*tb;
-      if(archSD(G.x-wx,G.y-HB)<0.)c=clearGlass(rd,G-vec3(wx,0,0),tb*pxa/max(.1,abs(rd.z)))*fade;
+      WV=winVar(floor(G.x/uSp+.5));if(archSD(G.x-wx,G.y-HB)<0.)c=clearGlass(rd,G-vec3(wx,0,0),tb*pxa/max(.1,abs(rd.z)))*fade;
       else{
         float lo=t,hi=tb;for(int i=0;i<14;i++){float m=.5*(lo+hi);vec3 X=ro+rd*m;if(archSD(X.x-wx,X.y-HB)<0.)lo=m;else hi=m;}
         vec3 X=ro+rd*lo;vec2 q=vec2(X.x-wx,X.y-HB);float e=.01;
@@ -451,10 +466,18 @@ vec3 wallC=(marble*(1.+halo*5.)+gcol*halo*.8+refl+av*exp(-P.y*1.1)*.015)*fade;
         c=(vec3(.17,.19,.28)*(.12+.88*d*d)*face*(.75+.5*fbm(X*6.))*joint+bounce(X,vec3(-gr,0.))*.02)*fade;
       }
     }else{
+      if(od<0.){WV=winVar(floor(P.x/uSp+.5)+57.3);}
+      if(od<0.)c=clearGlass(rd,vec3(P.x-wx,P.y-OY+HB+2.39,0.),px)*fade;   // 高窓: 窓のばら窓と同じガラスを丸く
+      else{
       c=wallC*1.1;
+      c+=vec3(.07,.075,.11)*(1.-smoothstep(0.,.03,od))*fade;                 // 高窓の縁の角
+      c*=1.-.5*(1.-smoothstep(.01,.03,abs(od-.12)));                         // 高窓のまわりの石の輪
+      }
+      if(od<0.){}else{
       c+=vec3(.07,.075,.11)*(1.-smoothstep(.0,.035,sd))*fade;              // 手前の角
       c*=1.-.5*(1.-smoothstep(.01,.03,abs(sd-.17)));                        // 迫石の目地
       if(sd<.17&&wq.y>1.3)c*=1.-.35*(1.-smoothstep(.01,.03,abs(fract(atan(wq.y-1.4,wq.x)*5.)-.5)*.2));
+      }
     }
   }else if(kind==0){
     c=lines3(P,n,vec2(P.z,P.y),px,0.);
