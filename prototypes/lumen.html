@@ -310,17 +310,25 @@ void main(){
   }else if(kind==0){
     c=lines3(P,n,vec2(P.z,P.y),px,0.);
   }else if(kind==2){
-    // 鏡の天井: 窓と床の紋を映す。目地は窓の間隔にそろえる
-    vec3 r=reflect(rd,n),m=vec3(0);
-    float th=-P.y/r.y,tw=r.z<0.?-P.z/r.z:1e9,tv=r.z>0.?(VD-P.z)/r.z:1e9,tm=min(th,min(tw,tv));
-    vec3 H=P+r*tm;float hx=(t+tm)*pxa;
-    if(tm==th){m=floorCol(H.xz)+lines3(H,vec3(0,1,0),H.xz,hx/max(.08,-r.y),3.);}
-    else if(tm==tw){float wx=winX(H.x);
-      m=archSD(H.x-wx,H.y-HB)<0.?windowLook(r,H-vec3(wx,0,0)):lines3(H,vec3(0,0,1),H.xy,hx/max(.08,-r.z),1.);}
-    else m=lines3(H,vec3(0,0,-1),H.xy,hx/max(.08,r.z),1.)*.15;
-    float far=exp(-max(0.,t+tm-18.)*.06);
-    float seam=max(hair(P.x-uSp*.5,uSp,px,.5),hair(P.z-VD*.5,VD*.5,px,.5));
-    c=m*vec3(.55,.6,.72)*far+vec3(.35,.3,.55)*seam*.05*exp(-max(0.,t-14.)*.07);
+    // 水面のような天井: 窓は映さず、床の紋の光だけが ゆらいで映る。赤・緑・青で揺れ幅をずらして虹色の縁に
+    vec2 w=P.xz,g=vec2(0);
+    for(int i=0;i<4;i++){float f=float(i),an=f*2.4+.6,k=1.7+f*1.15;vec2 d=vec2(cos(an),sin(an));
+      g+=d*cos(dot(w,d)*k+uT*(.35+.12*f)+f*1.7)*(.02/(1.+f*.5));}
+    g*=exp(-max(0.,t-10.)*.08);   // 遠くは静かに(ちらつき防止)
+    vec3 m=vec3(0);
+    for(int i=0;i<3;i++){
+      vec2 gg=g*(1.+.09*float(i-1));vec3 rr=reflect(rd,normalize(vec3(gg.x,-1.,gg.y)));
+      float th=-P.y/min(-.02,rr.y);vec2 q=P.xz+rr.xz*th;q.y=uGeo.w+(q.y-3.2)*.38;   // 横に広げて映す(天井いっぱいに光の帯)
+      m[i]=floorCol(q)[i];}
+    c=(m*.65+vec3(.002,.003,.007))*exp(-max(0.,t-18.)*.06);
+    c+=vec3(.45,.4,.75)*max(hair(P.z-.05,100.,px,.8),hair(P.z-(VD-.05),100.,px,.8))*.16*exp(-max(0.,t-14.)*.07);   // 壁との境目
+  }else if(kind==5){
+    // 向かいの壁: 窓は無し。床の光の照り返しで面が見えて、柱割りのような縦の目地と、上下の帯がある
+    float fade=exp(-max(0.,t-14.)*.07),up=exp(-P.y*.55);
+    float sx=abs(fract(P.x/(2.*uSp))-.5)*2.*uSp;   // 縦の目地(窓2枚ぶんごと)
+    float L=max(max(hair(P.y-(HS-.08),100.,px,.9),hair(P.y-(HS-.4),100.,px,.5)*.5),max(hair(P.y-.55,100.,px,.8),hair(P.y-.12,100.,px,.5)*.6));
+    vec3 stone=vec3(.016,.018,.032)*(.35+1.6*up)*(.9+.2*vn(vec3(P.xy*2.3,1.)))+bounce(P,n)*vec3(.035,.03,.05);
+    c=1.4*(stone*(1.-.55*(1.-smoothstep(.01,.05,sx)))+vec3(.4,.36,.65)*L*.09+vec3(.35,.4,.6)*hair(sx-.09,100.,px,.5)*.035)*fade;
   }else if(kind==4){
     c=lines3(P,n,vec2(atan(n.z,n.x)*CR,P.y),px,4.);
   }
