@@ -206,6 +206,34 @@ vec3 windowLook(vec3 rd,vec3 P){
   c+=mix(vec3(.004,.007,.016),vec3(.010,.014,.026),smoothstep(-.2,.6,a.y))*1.4;
   c+=vec3(.75,.82,1.)*stars(a,px)*.8;
   return c;}
+// 宇宙: 向きだけで決まる(無限遠)。星3層 + 斜めに横切る天の川と星雲
+float h31(vec3 p){p=fract(p*vec3(.1031,.1030,.0973));p+=dot(p,p.yxz+33.33);return fract((p.x+p.y)*p.z);}
+float vn(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+  return mix(mix(mix(h31(i),h31(i+vec3(1,0,0)),f.x),mix(h31(i+vec3(0,1,0)),h31(i+vec3(1,1,0)),f.x),f.y),
+             mix(mix(h31(i+vec3(0,0,1)),h31(i+vec3(1,0,1)),f.x),mix(h31(i+vec3(0,1,1)),h31(i+vec3(1,1,1)),f.x),f.y),f.z);}
+float fbm(vec3 p){float s=0.,a=.5;for(int i=0;i<5;i++){s+=a*vn(p);p=p*2.03+7.1;a*=.5;}return s;}
+vec3 space(vec3 d,float px){
+  float g=.16*sin(uT*.006),cg=cos(g),sg=sin(g);d.yz=mat2(cg,sg,-sg,cg)*d.yz;   // 進む向きを軸に、ごくゆっくり傾く
+  vec3 nb=normalize(vec3(.25,-.8,.6));float lat=dot(d,nb);
+  float band=exp(-lat*lat*22.);
+  float n1=fbm(d*3.2),n2=fbm(d*6.5+n1*2.5),dust=smoothstep(.45,.68,fbm(d*11.+n2*2.));
+  vec3 c=vec3(.002,.003,.008);
+  float cl=smoothstep(.3,.72,n2);
+  c+=mix(vec3(.16,.04,.34),vec3(.02,.26,.36),smoothstep(.38,.62,n1))*cl*cl*(.14+1.3*exp(-lat*lat*5.));   // 紫と青緑の星雲
+  c+=vec3(.75,.18,.40)*pow(max(0.,fbm(d*5.+11.)-.46),1.5)*2.6*(.15+exp(-lat*lat*8.));                    // 赤紫の雲
+  c+=vec3(.62,.52,.50)*band*(.25+1.1*cl)*(1.-.85*dust*exp(-lat*lat*60.));                                // 天の川と暗い筋
+  c*=.62;
+  for(int k=0;k<3;k++){
+    float N=k==0?28.:k==1?70.:150.;vec3 q=d*N,id=floor(q),f=q-id;float h=h31(id+float(k)*19.);
+    float pr=(k==0?.05:k==1?.045:.025)*(1.+band*(k==2?9.:3.));
+    if(h<pr){
+      vec3 o=.25+.5*vec3(h31(id+3.1),h31(id+8.7),h31(id+5.9));
+      float dd=length(f-o)/N,w=max(px,.0007),b=pow(h31(id+5.3),4.)*(k==0?2.6:k==1?1.1:.55)+.06;
+      vec3 tc=mix(vec3(.65,.78,1.),vec3(1.,.85,.7),h31(id+2.2));
+      float tw=.8+.2*sin(uT*(1.+3.*h31(id))+h*90.);
+      c+=tc*b*tw*(1.-smoothstep(.5*w,1.7*w,dd));
+      if(k==0)c+=tc*b*b*.012*exp(-dd/(w*3.5));}}
+  return c;}
 vec3 lines3(vec3 P,vec3 n,vec2 w,float px,float kind){
   // kind 0:横の壁 1:正面の壁 2:天井 3:床 4:柱
   vec3 B=bounce(P,n);
@@ -257,14 +285,8 @@ void main(){
   if(rd.z<0.){float tt=-ro.z/rd.z;if(tt<t){t=tt;kind=1;n=vec3(0,0,1);}}
   const bool SIDE=false;   // 横の壁は無い(窓の列がどこまでも続く)
   if(SIDE&&abs(rd.x)>1e-4){float tt=(sign(rd.x)*RW-ro.x)/rd.x;if(tt>0.&&tt<t){vec3 P=ro+rd*tt;if(P.y<HS){t=tt;kind=0;n=vec3(-sign(rd.x),0,0);}}}
-  if(rd.z>0.){float tt=(VD-ro.z)/rd.z;if(tt<t){t=tt;kind=5;n=vec3(0,0,-1);}}   // 向かいの壁
-  if((kind==1||kind==5)&&ro.y+rd.y*t>HS){t=1e9;kind=-1;}
+  if(kind==1&&ro.y+rd.y*t>HS){t=1e9;kind=-1;}   // 壁の上は宇宙(向かいの壁と天井は無し: おっちゃん)
   float arc=0.;
-  for(int s=0;s<2;s++){ // 尖頭の天井(円筒2枚)
-    float cz=s==0?VR:VD-VR;vec2 oc=vec2(ro.z-cz,ro.y-HS),d=vec2(rd.z,rd.y);
-    float a=dot(d,d),b=dot(oc,d),h=b*b-a*(dot(oc,oc)-VR*VR);
-    if(a>1e-6&&h>0.){float tt=(-b+sqrt(h))/a;vec2 q=oc+d*tt;float z=q.x+cz;
-      if(tt>0.&&tt<t&&q.y>=0.&&(s==0?z<=VD*.5:z>=VD*.5)){t=tt;kind=2;n=vec3(0,-q.y,-q.x)/VR;arc=VR*atan(q.y,s==0?-q.x:q.x);}}}
   // 柱(横の壁の前に3mごと)
   const float CR=.26;vec2 colC=vec2(0);
   // 柱は「よく分からん」(おっちゃん)ので立てない。戻すときは NCOL を 3 に
@@ -277,9 +299,14 @@ void main(){
   vec3 P=ro+rd*t,c=vec3(0);
   if(kind==4)n=vec3(P.x-colC.x,0,P.z-colC.y)/CR;
   float px=t*pxa/max(.08,abs(dot(n,rd)));
+  if(kind<0)c=space(rd,pxa);
   if(kind==3){
+    // 床は宇宙に浮かぶ黒い鏡。右へ行くほど床が消えて、足もとにも星が広がる
+    float open_=smoothstep(6.4,9.5,P.z),far=smoothstep(14.,45.,t);
+    vec3 rr=reflect(rd,n);
     c=floorCol(P.xz);
-    c+=lines3(P,n,P.xz,px,3.);
+    c+=lines3(P,n,P.xz,px,3.)*(1.-open_);
+    c+=space(rr,pxa)*mix(mix(.12,.9,open_),1.,far);
     // 黒く磨いた床: 窓が映り込む
     vec3 r=reflect(rd,n);
     if(r.z<0.){float tr=-P.z/r.z;vec3 W=P+r*tr;
@@ -299,6 +326,7 @@ void main(){
   }else if(kind==4){
     c=lines3(P,n,vec2(atan(n.z,n.x)*CR,P.y),px,4.);
   }
+  if(kind==1)c=mix(space(rd,pxa),c,exp(-max(0.,t-16.)*.05));
   // 光の筋(塵の舞う空気)。窓から床の紋までの箱の中だけ数える
   vec3 bmin=vec3(ro.x-16.,0,0),bmax=vec3(ro.x+16.,uGeo.z+uGeo.y*.5+.1,uGeo.w+uFloor*.6);
   vec3 i0=(bmin-ro)/rd,i1=(bmax-ro)/rd,tn=min(i0,i1),tx=max(i0,i1);
@@ -423,7 +451,7 @@ function camera(t){
   if(CAMFIX){eye=CAMFIX.slice(0,3);tgt=CAMFIX.slice(3,6);}
   else{ // 窓がどこまでも並ぶ壁に沿って、カメラがゆっくり横へ進む(窓1枚ぶん約16秒)。奥の消えていく先まで見通しながら
     const back=asp<.75?0:asp<1.2?.4:1.2,X=(t*.14)%(2.2*400);   // 2.2×400mで巻き戻す(窓の間隔の整数倍なので継ぎ目は見えない)
-    eye=[X,2.7+.06*Math.sin(t*.031),5.5+.1*Math.sin(t*.027)-back*.3];tgt=[X+9-back,2.6,4.0];}
+    eye=[X,2.7+.06*Math.sin(t*.031),5.5+.1*Math.sin(t*.027)-back*.3];tgt=[X+9-back,2.6,3.9];}
   const fw=norm([tgt[0]-eye[0],tgt[1]-eye[1],tgt[2]-eye[2]]),rt=norm(cross(fw,[0,1,0])),up=cross(rt,fw);
   const fov=asp<.75?76:asp<1.2?58:50;
   return {eye,fw,rt,up,foc:1/Math.tan(fov*Math.PI/360),asp};}
