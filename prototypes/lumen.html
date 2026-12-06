@@ -165,7 +165,24 @@ vec3 floorCol1(vec2 xz){
   float l=dot(c,vec3(.33));c*=smoothstep(.12,.45,l);   // 紋の外のうっすらした光は闇に沈める
   c=(c+gw*.22)*tn;
   return c*(1.-smoothstep(.36,.47,r));}
-vec3 floorCol(vec2 xz){vec2 c=vec2(winX(xz.x),0),o=vec2(uSp,0);return (floorCol1(xz-c)+floorCol1(xz-c-o)+floorCol1(xz-c+o))*.9;}
+// 高窓(丸窓)の光(2026-12-06 おっちゃん「上からも光がないと変だな」): 丸窓から床へ、下の窓と同じ紋が小さく落ちる
+const float HZ=6.2,HSC=.45;   // 高窓の光が床に落ちる奥行き、紋の縮み(下の窓の紋の約0.45倍)
+vec3 floorHi(vec2 xz){vec2 p=xz-vec2(winX(xz.x),0.);return floorCol1(vec2(p.x/HSC,(p.y-HZ)/HSC+uGeo.w))*.7;}
+vec3 floorCol(vec2 xz){vec2 c=vec2(winX(xz.x),0),o=vec2(uSp,0);return (floorCol1(xz-c)+floorCol1(xz-c-o)+floorCol1(xz-c+o))*.9+floorHi(xz);}
+// 高窓の光の束: 丸窓(OR)から床の小さな紋へ。横にはみ出さないので、いちばん近い窓の1本だけ数える
+vec3 shaftHi(vec3 P){
+  P.x-=winX(P.x);
+  vec3 C0=vec3(0,OY,0),F0=vec3(0,0,HZ),a=F0-C0;float L=length(a);vec3 A=a/L;
+  float lam=dot(P-C0,A)/L;if(lam<0.||lam>1.)return vec3(0);
+  vec3 ey=vec3(0,-A.z,A.y);vec3 q3=P-C0-A*(lam*L);vec2 q=vec2(q3.x,dot(q3,ey));
+  float R=uFloor*.5*HSC;
+  vec2 sz=mix(vec2(OR,OR*ey.y),vec2(R,R*ey.z),lam);vec2 qn=q/sz;
+  float m=smoothstep(.15,-.15,length(qn)-1.);
+  if(m<=0.)return vec3(0);
+  vec3 fl=floorRaw(vec2(qn.x*R/HSC,uGeo.w+qn.y*R/HSC),1.5);
+  vec3 av=floorRaw(vec2(0,uGeo.w),7.);
+  float w=pow(lam,.8);
+  return m*mix(av*.12,fl*1.3,w)*1.8;}
 // 照り返し: 床に落ちた光が、まわりの壁や天井をうっすら照らす
 vec3 bounce(vec3 P,vec3 n){
   vec3 F0=vec3(winX(P.x),0,uGeo.w),v=F0-P;float d2=dot(v,v);
@@ -514,6 +531,18 @@ vec3 wallC=(marble*(1.+halo*5.)+gcol*halo*.8+refl+av*exp(-P.y*1.1)*.015)*fade;
     vec3 acc=vec3(0);
     for(int i=0;i<NS;i++){vec3 X=ro+rd*(a0+(float(i)+jt)*dl);acc+=shaftAt(X);}
     c+=acc*dl*uHaze;
+  }
+  {  // 高窓の光の筋(下の窓の筋とは別の小さな箱で数える。サンプルも少なめ)
+    vec3 hmin=vec3(ro.x-16.,0,0),hmax=vec3(ro.x+16.,OY+OR+.1,HZ+.5);
+    vec3 j0=(hmin-ro)/rd,j1=(hmax-ro)/rd,hn=min(j0,j1),hx=max(j0,j1);
+    float b0=max(max(hn.x,hn.y),max(hn.z,0.)),b1=min(min(hx.x,hx.y),min(hx.z,t));
+    if(b1>b0){
+      const int NH=14;float dh=(b1-b0)/float(NH);
+      float jh=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))+uFrame*.61803+.37);
+      vec3 ah=vec3(0);
+      for(int i=0;i<NH;i++){vec3 X=ro+rd*(b0+(float(i)+jh)*dh);ah+=shaftHi(X);}
+      c+=ah*dh*uHaze;
+    }
   }
   c=1.-exp(-c*uExp);
   c=pow(c,vec3(.85));
