@@ -146,6 +146,7 @@ const SCENE_FS=`#version 300 es
 ${COMMON}
 uniform vec2 uRes;uniform vec3 uCam,uFw,uRt,uUp,uIo;uniform float uFoc,uExp,uTint,uFrame,uHaze;
 out vec4 o;
+const float VD=8.8,VR=5.46;   // 部屋の奥行き(向かいの壁まで)と、尖頭天井の円の半径
 const float RW=3.6,HS=5.6,HC=7.6,PI=3.14159265;   // 横の壁(±RW)、壁の上端、棟の高さ
 vec3 hue(float h){return clamp(abs(fract(h+vec3(0.,2./3.,1./3.))*6.-3.)-1.,0.,1.);}
 float hs(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
@@ -229,7 +230,12 @@ vec3 lines3(vec3 P,vec3 n,vec2 w,float px,float kind){
     L=max(L,hair(P.y-HS,100.,px,.8)*1.6);
     D=dots(w,.16,px,.32)*smoothstep(.3,.5,sd);
   }else if(kind<2.5){
-    // 天井(屋根)の線と点は「よく分からん」(おっちゃん)ので描かない。闇のまま
+    // 尖った天井: 窓と窓のあいだから立ち上がって頂で閉じる肋、2区画をまたぐ交差の肋、棟の線
+    float apex=VR*acos(1.-VD*.5/VR),bx=w.x-uSp*.5,k=uSp/apex;
+    L=hair(bx,uSp,px,.8)*1.5;
+    L=max(L,max(hair(bx+w.y*k,2.*uSp,px,.5),hair(bx-w.y*k,2.*uSp,px,.5)));
+    L=max(L,hair(w.y-apex,100.,px,.7)*1.3);
+    L*=1.5;
   }else if(kind>3.5){
     // 柱: 縦の溝と、柱頭・柱礎の輪
     L=hair(w.x,.075,px,.35)*.55;
@@ -251,11 +257,14 @@ void main(){
   if(rd.z<0.){float tt=-ro.z/rd.z;if(tt<t){t=tt;kind=1;n=vec3(0,0,1);}}
   const bool SIDE=false;   // 横の壁は無い(窓の列がどこまでも続く)
   if(SIDE&&abs(rd.x)>1e-4){float tt=(sign(rd.x)*RW-ro.x)/rd.x;if(tt>0.&&tt<t){vec3 P=ro+rd*tt;if(P.y<HS){t=tt;kind=0;n=vec3(-sign(rd.x),0,0);}}}
-  float sl=(HC-HS)/RW;
-  for(int s=-1;s<=1;s+=2){ // 天井(切妻の2枚)
-    float fs=float(s);float den=rd.y+sl*fs*rd.x;
-    if(abs(den)>1e-4){float tt=(HC-ro.y-sl*fs*ro.x)/den;vec3 P=ro+rd*tt;
-      if(tt>0.&&tt<t&&P.x*fs>=0.&&P.y>=HS-.01){t=tt;kind=2;n=normalize(vec3(-sl*fs,-1,0));}}}
+  if(rd.z>0.){float tt=(VD-ro.z)/rd.z;if(tt<t){t=tt;kind=5;n=vec3(0,0,-1);}}   // 向かいの壁
+  if((kind==1||kind==5)&&ro.y+rd.y*t>HS){t=1e9;kind=-1;}
+  float arc=0.;
+  for(int s=0;s<2;s++){ // 尖頭の天井(円筒2枚)
+    float cz=s==0?VR:VD-VR;vec2 oc=vec2(ro.z-cz,ro.y-HS),d=vec2(rd.z,rd.y);
+    float a=dot(d,d),b=dot(oc,d),h=b*b-a*(dot(oc,oc)-VR*VR);
+    if(a>1e-6&&h>0.){float tt=(-b+sqrt(h))/a;vec2 q=oc+d*tt;float z=q.x+cz;
+      if(tt>0.&&tt<t&&q.y>=0.&&(s==0?z<=VD*.5:z>=VD*.5)){t=tt;kind=2;n=vec3(0,-q.y,-q.x)/VR;arc=VR*atan(q.y,s==0?-q.x:q.x);}}}
   // 柱(横の壁の前に3mごと)
   const float CR=.26;vec2 colC=vec2(0);
   // 柱は「よく分からん」(おっちゃん)ので立てない。戻すときは NCOL を 3 に
@@ -264,6 +273,7 @@ void main(){
     vec2 cc=vec2(float(s)*(RW-.34),3.5+3.*float(k));
     vec2 oc=ro.xz-cc;float a=dot(rd.xz,rd.xz),b=dot(oc,rd.xz),cq=dot(oc,oc)-CR*CR,h=b*b-a*cq;
     if(h>0.){float tt=(-b-sqrt(h))/a;if(tt>0.&&tt<t&&ro.y+rd.y*tt<HS){t=tt;kind=4;colC=cc;}}}
+  if(kind<0)t=200.;
   vec3 P=ro+rd*t,c=vec3(0);
   if(kind==4)n=vec3(P.x-colC.x,0,P.z-colC.y)/CR;
   float px=t*pxa/max(.08,abs(dot(n,rd)));
@@ -282,7 +292,10 @@ void main(){
   }else if(kind==0){
     c=lines3(P,n,vec2(P.z,P.y),px,0.);
   }else if(kind==2){
-    c=lines3(P,n,vec2(P.z,length(P.xy-vec2(0,HC))),px,2.);
+    c=lines3(P,n,vec2(P.x,arc),px,2.);
+  }else if(kind==5){
+    // 向かいの壁: 同じ尖頭アーチの窓枠だけ(中は闇。月は反対側)
+    c=lines3(P,n,P.xy,px,1.)*.7;
   }else if(kind==4){
     c=lines3(P,n,vec2(atan(n.z,n.x)*CR,P.y),px,4.);
   }
@@ -410,9 +423,9 @@ function camera(t){
   if(CAMFIX){eye=CAMFIX.slice(0,3);tgt=CAMFIX.slice(3,6);}
   else{ // 窓がどこまでも並ぶ壁に沿って、カメラがゆっくり横へ進む(窓1枚ぶん約16秒)。奥の消えていく先まで見通しながら
     const back=asp<.75?0:asp<1.2?.4:1.2,X=(t*.14)%(2.2*400);   // 2.2×400mで巻き戻す(窓の間隔の整数倍なので継ぎ目は見えない)
-    eye=[X,2.7+.06*Math.sin(t*.031),5.2+back+.1*Math.sin(t*.027)];tgt=[X+9,1.7,3.2+back];}
+    eye=[X,2.7+.06*Math.sin(t*.031),5.5+.1*Math.sin(t*.027)-back*.3];tgt=[X+9-back,2.6,4.0];}
   const fw=norm([tgt[0]-eye[0],tgt[1]-eye[1],tgt[2]-eye[2]]),rt=norm(cross(fw,[0,1,0])),up=cross(rt,fw);
-  const fov=asp<.75?66:asp<1.2?58:50;
+  const fov=asp<.75?76:asp<1.2?58:50;
   return {eye,fw,rt,up,foc:1/Math.tan(fov*Math.PI/360),asp};}
 
 const WL=[[1.515,[1,.12,.04]],[1.52,[.12,1,.18]],[1.525,[.06,.2,1]]];
