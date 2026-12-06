@@ -243,14 +243,14 @@ float lanSD(vec2 p,float hw,float ys){
   float d=p.y<ys?abs(p.x)-hw:max(length(p-vec2(-hw,ys)),length(p-vec2(hw,ys)))-2.*hw;
   return max(d,.1-p.y);}
 // 窓ごとの柄の違い(2026-12-06 おっちゃん「ステンドグラスの形が同じなのがつまらん」)。0〜1、窓の番号から決める
-float WV=0.;
-float winVar(float k){return fract(sin(k*91.7+3.1)*43758.5453);}
+float WV=0.,WK=0.;   // WK: 窓の番号(骨組み・図柄・明るさを順番に回して、隣どうしが同じにならないように)
+float winVar(float k){WK=k;return fract(sin(k*91.7+3.1)*43758.5453);}
 // rgb:色 a:鉛までの距離(m、石の部分は負) id:ガラス1枚ごとの番号
 vec4 stain(vec2 q,out float id){
   const float HW=.8,R=1.089,YS=1.94,BW=.085;
   float sd=archSD(q.x,q.y);id=0.;
   // 窓の骨組み(2026-12-06 おっちゃん「中も基本同じ形だからつまらん」): 0=2本+ばら窓 1=3本+ばら窓 2=1本の大きな尖頭窓 3=大きなばら窓+低い2本
-  float LAY=floor(fract(WV*5.17)*4.);
+  float LAY=mod(WK,4.);
   // 外周の縁取り: ルビーと金を交互に、ルビーには白い真珠
   if(sd>-BW){
     float s=q.y<YS?q.y:YS+R*atan(q.y-YS,abs(q.x)-(HW-R));
@@ -305,6 +305,36 @@ vec4 stain(vec2 q,out float id){
     float ld=min(min(-ls,.045+ls),.035-abs(f));vec3 col=mod(k,2.)<1.?GO:EM;
     float pd=length(vec2(f,ls+.0225));ld=min(ld,abs(pd-.016));if(pd<.016){col=WH;id+=100.;}
     return vec4(col,ld);}
+  // 窓ごとの大きな図柄(2026-12-06 おっちゃん「ぱっと見でやはり同じに見える」): 0=メダイヨン 1=放射 2=つる草 3=八芒星 4=大きな板ガラス
+  float MOT=mod(WK,5.);
+  if(MOT>.5){
+    float K=LH/.28;if(MOT>1.5&&MOT<2.5)K=min(K,1.3);vec2 u=p/K;float ld2,idd;float top=(LY+1.732*LH)/K;
+    if(MOT<1.5){   // 放射: 尖頭の頂から光が放つ
+      vec2 o=u-vec2(0,top+.12);float rr=length(o),an=atan(o.x,-o.y);
+      float sa=an*7.,fa=fract(sa),rg=log(rr+.05)*5.5,fr=fract(rg);
+      ld2=min(min(fa,1.-fa)/7.*rr,min(fr,1.-fr)/5.5*(rr+.05));idd=2000.+floor(sa)*17.+floor(rg);
+    }else if(MOT<2.5){   // つる草: うねる茎と互い違いの葉、背景は大きな菱形
+      float dx=u.x-.09*sin(u.y*4.2),stem=abs(dx)-.022;
+      float kl=floor(u.y/.28+.5),ly=kl*.28,sg=mod(kl,2.)<1.?1.:-1.;
+      vec2 lp=vec2(dx-sg*.11,u.y-ly);lp=mat2(.8,sg*.6,-sg*.6,.8)*lp;
+      float leaf=(length(lp/vec2(.1,.045))-1.)*.045;
+      if(stem<0.){idd=2200.+floor(u.y/.3);ld2=-stem;}
+      else if(leaf<0.){idd=2300.+kl*3.+step(0.,lp.y);ld2=min(-leaf,abs(lp.y));}
+      else{vec2 d=vec2(u.x+u.y*.6,u.x-u.y*.6)/.2,f=fract(d);ld2=min(min(min(f.x,1.-f.x),min(f.y,1.-f.y))*.12,min(stem,leaf));idd=2400.+floor(d.x)*7.+floor(d.y)*13.;}
+    }else if(MOT<3.5){   // 大きな八芒星が縦に並ぶ
+      const float cs=.52;float cy=floor(u.y/cs)*cs+cs*.5;vec2 l=u-vec2(0,cy);
+      float a=max(abs(l.x),abs(l.y))-.17,b=(abs(l.x)+abs(l.y))*.7071-.17,st=min(a,b),inr=max(a,b);
+      float an8=atan(l.y,l.x)/6.28318*8.;
+      if(st<0.){
+        if(inr<0.){float f=fract(an8),cr=length(l)-.05;
+          if(cr<0.){idd=2520.+cy*20.;ld2=-cr;}else{idd=2500.+floor(an8)+cy*20.;ld2=min(min(-inr,min(f,1.-f)*.785*length(l)),cr);}}
+        else{idd=2530.+floor(an8+.5)+cy*20.;ld2=min(-st,inr);}}
+      else{idd=2560.+sign(l.x)+2.*sign(l.y)+cy*20.;ld2=min(st,min(abs(l.x),cs*.5-abs(l.y)));}
+    }else{   // 大きな板ガラス(鉛線が少ない)
+      vec2 d=u/vec2(.28,.42);d.x+=.5*mod(floor(d.y),2.);vec2 i=floor(d),f=fract(d);
+      ld2=min(min(f.x,1.-f.x)*.28,min(f.y,1.-f.y)*.42);idd=2700.+i.x*7.+i.y*13.;}
+    id=idd+side*500.;
+    return vec4(hs(vec2(idd,1.1))<.3?RU:hs(vec2(idd,2.2))<.5?CB:GO,ld2*K);}
   float v2=fract(WV*13.73),three=step(.5,v2),MR=three>.5?.165:.215;
   float MX=LAY>2.5?.72:LAY>1.5?2.35:1.2;
   if(LAY>.5&&LAY<1.5)MR=.14;
@@ -366,7 +396,11 @@ vec3 clearGlass(vec3 rd,vec3 G,float px){
     c*=.7+.3*smoothstep(.04,.12,d)+.3*(1.-smoothstep(.0,.04,d));   // 太い石の中ほどは少し沈む
     c+=moon*.05*exp(-d*140.);   // ガラスのきわの光のにじみ
     return c;}
-  float h=hs(vec2(id,2.7)),kind=h<.38?0.:h<.62?1.:h<.86?2.:3.;
+  float h=hs(vec2(id,2.7)),fb=fract(WK*.618+.1),kind;
+  // 窓ごとの明るさ: すりガラスが多い白く光る窓 / 透明が多い暗い窓 / その中間
+  if(fb>.66)kind=h<.18?0.:h<.3?1.:h<.92?2.:3.;
+  else if(fb<.33)kind=h<.62?0.:h<.88?1.:h<.93?2.:3.;
+  else kind=h<.38?0.:h<.62?1.:h<.86?2.:3.;
   // 1枚ごとに少し傾いたガラス。槌目は細かくうねる
   vec2 tl=(vec2(hs(vec2(id,5.1)),hs(vec2(id,8.3)))-.5)*.05;
   if(kind==1.)tl+=(vec2(fbm(vec3(q*38.,id)),fbm(vec3(q*38.+7.,id)))-.5)*.12;
