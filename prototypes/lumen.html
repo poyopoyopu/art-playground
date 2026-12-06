@@ -151,6 +151,7 @@ uniform vec2 uRes;uniform vec3 uCam,uFw,uRt,uUp,uIo;uniform float uFoc,uExp,uTin
 out vec4 o;
 const float VD=8.8,VR=4.857,VY=3.543;   // 部屋の奥行き(向かいの壁まで)、丸天井の円の半径と中心の高さ
 const float RW=3.6,HS=7.4,HC=7.6,PI=3.14159265;   // 横の壁(±RW)、壁の上端(2026-12-06 高窓の列を足すので5.6→7.4)、棟の高さ
+const bool MIRROR=true;   // 向かいの壁=黒い鏡(falseで前の石の壁)
 const bool HIW=false;   // 高窓(丸窓)の列: 2026-12-06 おっちゃん「上のステンドグラスがダサい」で使わない(コードは残す)
 float archW(float u,float v){return archSD(u/WS,v/WS)*WS;}   // 拡大した窓の形までの距離(m)
 const float OY=6.15,OR=.52;   // 高窓(丸いばら窓)の中心の高さと半径。おっちゃん「上がちょいと寂しい」
@@ -542,6 +543,22 @@ vec3 wallC=(marble*(1.+halo*5.)+gcol*halo*.8+refl+av*exp(-P.y*1.1)*.015)*fade;
       m[i]=floorCol(q)[i];}
     c=(m*.16+vec3(.002,.003,.007))*exp(-max(0.,t-18.)*.06);   // 天井は静かに(主役は窓と床)
     c+=vec3(.45,.4,.75)*max(hair(P.z-.05,100.,px,.8),hair(P.z-(VD-.05),100.,px,.8))*.16*exp(-max(0.,t-14.)*.07);   // 壁との境目
+  }else if(kind==5&&MIRROR){
+    // 向かいの壁を磨いた黒い鏡に(2026-12-06 おっちゃん「横にすると何もない壁が気になる」→鏡を選択)。窓の列と床の紋が映り、回廊が倍に見える
+    vec3 r=reflect(rd,n),m=vec3(0);float fade=exp(-max(0.,t-14.)*.06);
+    float tw=r.z<0.?-P.z/r.z:1e9,tf=r.y<0.?-P.y/r.y:1e9,tc=r.y>0.?(HS-P.y)/r.y:1e9;
+    if(tw<tf&&tw<tc){
+      vec3 W=P+r*tw;float wx=winX(W.x),sdw=archW(W.x-wx,W.y-HB);
+      if(sdw<0.){WV=winVar(floor(W.x/uSp+.5));m=clearGlass(r,vec3((W.x-wx)/WS,HB+(W.y-HB)/WS,0.),(t+tw)*pxa/WS)*.9;}
+      else{float hl=exp(-sdw*4.)*.12;m=vec3(.006,.007,.013)*(1.+hl*5.)+vec3(.45,.55,.95)*hl*.8+vec3(.07,.075,.11)*(1.-smoothstep(0.,.04,sdw));
+        m+=floorCol(W.xz+vec2(0,.01))*0.;}
+      m*=exp(-max(0.,t+tw-14.)*.06);
+    }else if(tf<tc){vec3 F=P+r*tf;m=floorCol(F.xz)*exp(-max(0.,t+tf-14.)*.05);}
+    else{m=vec3(.002,.003,.007);}
+    float fr=.55+.4*pow(1.-max(0.,-dot(rd,n)),3.);
+    vec3 stone=vec3(.006,.007,.012)*(.8+.4*fbm(vec3(P.xy*.3,5.)));
+    c=(stone+m*fr*1.15)*fade;
+    c+=vec3(.4,.36,.65)*hair(P.y-(HS-.08),100.,px,.9)*.08*fade;   // 上端の細い縁
   }else if(kind==5){
     // 向かいの壁: 窓は無し。床の光の照り返しで面が見えて、柱割りのような縦の目地と、上下の帯がある
     float fade=exp(-max(0.,t-14.)*.07),up=exp(-P.y*.55);
