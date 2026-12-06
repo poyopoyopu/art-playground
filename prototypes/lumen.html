@@ -69,6 +69,7 @@ uniform sampler2DArray uG;uniform sampler2D uF;uniform vec2 uGS;
 uniform float uA,uB,uMix,uRip,uT,uFR,uFloor,uSp;   // uSp: 窓どうしの間隔(窓は横にどこまでも並ぶ)
 uniform vec4 uGeo;   // ガラス幅, 高さ, 窓の中心の高さ(=ガラス座標での床), 紋の中心の奥行き
 const float HB=1.6;
+const float WS=1.6;   // 窓の拡大率(2026-12-06 おっちゃん「上のステンドグラスがダサい。一つで大きくすれば？」→ 丸窓の列をやめて、窓を1本の大窓に。ガラスの柄と光の筋・床の紋は同じ、窓だけ大きい)
 float winX(float x){return floor(x/uSp+.5)*uSp;}   // いちばん近い窓の中心(横)
 vec2 fetchG(float L,vec2 uv){ // 手で双線形補間(RG32Fはフィルタできない端末があるため)
   vec2 f=uv*uGS-.5;ivec2 i=ivec2(floor(f));f-=floor(f);ivec2 m=ivec2(uGS)-1;
@@ -94,12 +95,12 @@ vec3 floorRaw(vec2 xz,float lod){
   return textureLod(uF,uv,lod).rgb;}
 // 光の束: 窓(λ=0)から床の紋(λ=1)へ。断面を窓の形から円へなめらかに変える(本物の光線の束の近似)
 vec3 shaft1(vec3 P){
-  float lam;vec3 C0=vec3(0,uGeo.z,0),F0=vec3(0,0,uGeo.w),a=F0-C0;float L=length(a);vec3 A=a/L;
+  float lam;vec3 C0=vec3(0,HB+(uGeo.z-HB)*WS,0),F0=vec3(0,0,uGeo.w),a=F0-C0;float L=length(a);vec3 A=a/L;
   lam=dot(P-C0,A)/L;if(lam<0.||lam>1.)return vec3(0);
   vec3 ey=vec3(0,-A.z,A.y);           // 束の断面の「上」
   vec3 q3=P-C0-A*(lam*L);vec2 q=vec2(q3.x,dot(q3,ey));
   float R=uFloor*.5;
-  vec2 sz=mix(vec2(.8,uGeo.y*.5*ey.y),vec2(R,R*ey.z),lam);vec2 qn=q/sz;
+  vec2 sz=mix(vec2(.8*WS,uGeo.y*.5*ey.y*WS),vec2(R,R*ey.z),lam);vec2 qn=q/sz;
   float ar=archSD(qn.x*.8,(qn.y+1.)*uGeo.y*.5),ci=length(qn)-1.;
   float m=mix(smoothstep(.06,-.06,ar),smoothstep(.12,-.12,ci),smoothstep(.15,.9,lam));
   if(m<=0.)return vec3(0);
@@ -150,6 +151,8 @@ uniform vec2 uRes;uniform vec3 uCam,uFw,uRt,uUp,uIo;uniform float uFoc,uExp,uTin
 out vec4 o;
 const float VD=8.8,VR=4.857,VY=3.543;   // 部屋の奥行き(向かいの壁まで)、丸天井の円の半径と中心の高さ
 const float RW=3.6,HS=7.4,HC=7.6,PI=3.14159265;   // 横の壁(±RW)、壁の上端(2026-12-06 高窓の列を足すので5.6→7.4)、棟の高さ
+const bool HIW=false;   // 高窓(丸窓)の列: 2026-12-06 おっちゃん「上のステンドグラスがダサい」で使わない(コードは残す)
+float archW(float u,float v){return archSD(u/WS,v/WS)*WS;}   // 拡大した窓の形までの距離(m)
 const float OY=6.15,OR=.52;   // 高窓(丸いばら窓)の中心の高さと半径。おっちゃん「上がちょいと寂しい」
 vec3 hue(float h){return clamp(abs(fract(h+vec3(0.,2./3.,1./3.))*6.-3.)-1.,0.,1.);}
 float hs(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
@@ -167,7 +170,7 @@ vec3 floorCol1(vec2 xz){
   return c*(1.-smoothstep(.36,.47,r));}
 // 高窓(丸窓)の光(2026-12-06 おっちゃん「上からも光がないと変だな」): 丸窓から床へ、下の窓と同じ紋が小さく落ちる
 const float HZ=6.2,HSC=.45;   // 高窓の光が床に落ちる奥行き、紋の縮み(下の窓の紋の約0.45倍)
-vec3 floorHi(vec2 xz){vec2 p=xz-vec2(winX(xz.x),0.);return floorCol1(vec2(p.x/HSC,(p.y-HZ)/HSC+uGeo.w))*.7;}
+vec3 floorHi(vec2 xz){vec2 p=xz-vec2(winX(xz.x),0.);return floorCol1(vec2(p.x/HSC,(p.y-HZ)/HSC+uGeo.w))*(HIW?.7:0.);}
 vec3 floorCol(vec2 xz){vec2 c=vec2(winX(xz.x),0),o=vec2(uSp,0);return (floorCol1(xz-c)+floorCol1(xz-c-o)+floorCol1(xz-c+o))*.9+floorHi(xz);}
 // 高窓の光の束: 丸窓(OR)から床の小さな紋へ。横にはみ出さないので、いちばん近い窓の1本だけ数える
 vec3 shaftHi(vec3 P){
@@ -389,12 +392,12 @@ vec3 lines3(vec3 P,vec3 n,vec2 w,float px,float kind){
     L=max(hair(pz-.3,100.,px,.6),hair(pz-.18,100.,px,.5))*1.4;
     L=max(L,hair(w.y-HS,100.,px,.8)*1.5);
     float bz=w.x-(2.+3.*floor((w.x-.5)/3.));        // 柱間の中心からの距離
-    float sd=archSD(bz,w.y-HB);
+    float sd=archW(bz,w.y-HB);
     L=max(L,max(hair(sd,100.,px,.6)*1.3,hair(sd-.12,100.,px,.45)*.9));
     D=dots(w,.16,px,.3);
     L*=.5;D*=.5;   // 横の壁は控えめに(正面の窓と床の紋を主役に)
   }else if(kind<1.5){
-    float sd=archSD(P.x-winX(P.x),P.y-HB);
+    float sd=archW(P.x-winX(P.x),P.y-HB);
     float fr=max(max(hair(sd-.04,100.,px,.7)*2.2,hair(sd-.16,100.,px,.5)*1.4),hair(sd-.34,100.,px,.4)*.9);
     // 窓と窓のあいだの付け柱、壁の上端の帯
     float pl=abs(abs(P.x)-uSp*.5);
@@ -453,11 +456,11 @@ void main(){
     vec3 r=reflect(rd,n);
     if(r.z<0.){float tr=-P.z/r.z;vec3 W=P+r*tr;
       float wx=winX(W.x);
-      if(archSD(W.x-wx,W.y-HB)<0.){WV=winVar(floor(W.x/uSp+.5));float fz=.04+.6*pow(1.-max(0.,-dot(rd,n)),5.);c+=clearGlass(r,W-vec3(wx,0,0),(t+tr)*pxa*2.)*fz;}}
+      if(archW(W.x-wx,W.y-HB)<0.){WV=winVar(floor(W.x/uSp+.5));float fz=.04+.6*pow(1.-max(0.,-dot(rd,n)),5.);c+=clearGlass(r,vec3((W.x-wx)/WS,HB+(W.y-HB)/WS,W.z),(t+tr)*pxa*2./WS)*fz;}}
   }else if(kind==1){
-    float wx=winX(P.x);vec2 wq=vec2(P.x-wx,P.y-HB);float sd=archSD(wq.x,wq.y);float fade=exp(-max(0.,t-14.)*.07);
-vec3 gcol=vec3(.45,.55,.95)+vec3(.3,.2,.4)*smoothstep(1.6,2.8,wq.y)*.3;   // 透明ガラスなので、月明かりの白っぽい青
-float od=length(vec2(P.x-wx,P.y-OY))-OR,hd=min(sd,od*1.3);
+    float wx=winX(P.x);vec2 wq=vec2(P.x-wx,P.y-HB);float sd=archW(wq.x,wq.y);float fade=exp(-max(0.,t-14.)*.07);
+vec3 gcol=vec3(.45,.55,.95)+vec3(.3,.2,.4)*smoothstep(1.6,2.8,wq.y/WS)*.3;   // 透明ガラスなので、月明かりの白っぽい青
+float od=HIW?length(vec2(P.x-wx,P.y-OY))-OR:1e3,hd=min(sd,od*1.3);
 float halo=exp(-max(0.,hd)*4.)*.12+exp(-max(0.,hd)*1.2)*.035;
 vec3 av=textureLod(uF,vec2(.5),7.5).rgb;
 // 磨いた黒い石: 大きな雲のような濃淡だけ(筋も継ぎ目の線も無し)
@@ -472,11 +475,11 @@ vec3 wallC=(marble*(1.+halo*5.)+gcol*halo*.8+refl+av*exp(-P.y*1.1)*.015)*fade;
     const float DP=.16;
     if(sd<0.){
       float tb=(-DP-ro.z)/rd.z;vec3 G=ro+rd*tb;
-      WV=winVar(floor(G.x/uSp+.5));if(archSD(G.x-wx,G.y-HB)<0.)c=clearGlass(rd,G-vec3(wx,0,0),tb*pxa/max(.1,abs(rd.z)))*fade;
+      WV=winVar(floor(G.x/uSp+.5));if(archW(G.x-wx,G.y-HB)<0.)c=clearGlass(rd,vec3((G.x-wx)/WS,HB+(G.y-HB)/WS,G.z),tb*pxa/max(.1,abs(rd.z))/WS)*fade;
       else{
-        float lo=t,hi=tb;for(int i=0;i<14;i++){float m=.5*(lo+hi);vec3 X=ro+rd*m;if(archSD(X.x-wx,X.y-HB)<0.)lo=m;else hi=m;}
+        float lo=t,hi=tb;for(int i=0;i<14;i++){float m=.5*(lo+hi);vec3 X=ro+rd*m;if(archW(X.x-wx,X.y-HB)<0.)lo=m;else hi=m;}
         vec3 X=ro+rd*lo;vec2 q=vec2(X.x-wx,X.y-HB);float e=.01;
-        vec2 gr=normalize(vec2(archSD(q.x+e,q.y)-archSD(q.x-e,q.y),archSD(q.x,q.y+e)-archSD(q.x,q.y-e))+1e-6);
+        vec2 gr=normalize(vec2(archW(q.x+e,q.y)-archW(q.x-e,q.y),archW(q.x,q.y+e)-archW(q.x,q.y-e))+1e-6);
         float d=clamp(-X.z/DP,0.,1.);   // 0:手前の角 1:ガラス際
         float face=.45+.55*max(0.,-gr.y*-1.)+.25*abs(gr.x);
         float joint=1.-.45*(1.-smoothstep(.008,.02,abs(fract(q.y/.42)-.5)*.42))*step(abs(gr.y),.5);
@@ -493,7 +496,7 @@ vec3 wallC=(marble*(1.+halo*5.)+gcol*halo*.8+refl+av*exp(-P.y*1.1)*.015)*fade;
       if(od<0.){}else{
       c+=vec3(.07,.075,.11)*(1.-smoothstep(.0,.035,sd))*fade;              // 手前の角
       c*=1.-.5*(1.-smoothstep(.01,.03,abs(sd-.17)));                        // 迫石の目地
-      if(sd<.17&&wq.y>1.3)c*=1.-.35*(1.-smoothstep(.01,.03,abs(fract(atan(wq.y-1.4,wq.x)*5.)-.5)*.2));
+      if(sd<.17&&wq.y>1.3*WS)c*=1.-.35*(1.-smoothstep(.01,.03,abs(fract(atan(wq.y-1.4*WS,wq.x)*5.)-.5)*.2));
       }
     }
   }else if(kind==0){
@@ -522,7 +525,7 @@ vec3 wallC=(marble*(1.+halo*5.)+gcol*halo*.8+refl+av*exp(-P.y*1.1)*.015)*fade;
     c=lines3(P,n,vec2(atan(n.z,n.x)*CR,P.y),px,4.);
   }
   // 光の筋(塵の舞う空気)。窓から床の紋までの箱の中だけ数える
-  vec3 bmin=vec3(ro.x-16.,0,0),bmax=vec3(ro.x+16.,uGeo.z+uGeo.y*.5+.1,uGeo.w+uFloor*.6);
+  vec3 bmin=vec3(ro.x-16.,0,0),bmax=vec3(ro.x+16.,HB+(uGeo.z-HB)*WS+uGeo.y*.5*WS+.1,uGeo.w+uFloor*.6);
   vec3 i0=(bmin-ro)/rd,i1=(bmax-ro)/rd,tn=min(i0,i1),tx=max(i0,i1);
   float a0=max(max(tn.x,tn.y),max(tn.z,0.)),a1=min(min(tx.x,tx.y),min(tx.z,t));
   if(a1>a0){
@@ -532,7 +535,7 @@ vec3 wallC=(marble*(1.+halo*5.)+gcol*halo*.8+refl+av*exp(-P.y*1.1)*.015)*fade;
     for(int i=0;i<NS;i++){vec3 X=ro+rd*(a0+(float(i)+jt)*dl);acc+=shaftAt(X);}
     c+=acc*dl*uHaze;
   }
-  {  // 高窓の光の筋(下の窓の筋とは別の小さな箱で数える。サンプルも少なめ)
+  if(HIW){  // 高窓の光の筋(下の窓の筋とは別の小さな箱で数える。サンプルも少なめ)
     vec3 hmin=vec3(ro.x-16.,0,0),hmax=vec3(ro.x+16.,OY+OR+.1,HZ+.5);
     vec3 j0=(hmin-ro)/rd,j1=(hmax-ro)/rd,hn=min(j0,j1),hx=max(j0,j1);
     float b0=max(max(hn.x,hn.y),max(hn.z,0.)),b1=min(min(hx.x,hx.y),min(hx.z,t));
@@ -558,11 +561,11 @@ float hh(float n){return fract(sin(n*12.9898+4.1)*43758.5453);}
 void main(){
   float id=float(gl_VertexID);
   float h1=hh(id),h2=hh(id+.31),h3=hh(id+.57),h4=hh(id+.83);
-  vec3 C0=vec3(0,uGeo.z,0),F0=vec3(0,0,uGeo.w),a=F0-C0;float L=length(a);vec3 A=a/L,ey=vec3(0,-A.z,A.y);
+  vec3 C0=vec3(0,HB+(uGeo.z-HB)*WS,0),F0=vec3(0,0,uGeo.w),a=F0-C0;float L=length(a);vec3 A=a/L,ey=vec3(0,-A.z,A.y);
   float lam=fract(h1+uT*.004*(.5+h2));
   vec2 qn=sqrt(h2)*1.15*vec2(cos(6.2832*h3),sin(6.2832*h3));
   qn+=.06*vec2(sin(uT*.07+h4*9.),cos(uT*.06+h1*7.));
-  float R=uFloor*.5;vec2 sz=mix(vec2(.8,uGeo.y*.5*ey.y),vec2(R,R*ey.z),lam);
+  float R=uFloor*.5;vec2 sz=mix(vec2(.8*WS,uGeo.y*.5*ey.y*WS),vec2(R,R*ey.z),lam);
   vec3 P=C0+A*(lam*L)+vec3(1,0,0)*qn.x*sz.x+ey*qn.y*sz.y+vec3((floor(uCam.x/uSp+.5)+mod(id,9.)-2.)*uSp,0,0);
   vec3 sh=shaftAt(P);
   float tw=.35+.65*pow(.5+.5*sin(uT*(.5+h3*1.9)+h4*40.),3.);
@@ -662,7 +665,7 @@ function camera(t){
     const back=asp<.75?0:asp<1.2?.4:1.2,X=(t*.14)%(3.4*400);   // 3.4×400mで巻き戻す(窓の間隔の整数倍なので継ぎ目は見えない)
     const cy=(t%44)/44,ss=x=>x*x*(3-2*x);
     const w=cy<.55?0:cy<.65?ss((cy-.55)/.1):cy<.9?1:1-ss((cy-.9)/.1);
-    const eA=[X,2.0+.05*Math.sin(t*.031),7.5+back*.5],tA=[X+1.3+back*.6,1.85,0];
+    const eA=[X,2.0+.05*Math.sin(t*.031),7.5+back*.5],tA=[X+1.3+back*.6,2.4,0];   // 大窓(高さ約5m)が入るよう、向きを少し上げた
     const eB=[X,3.0+.06*Math.sin(t*.031),4.4+back*.6+.1*Math.sin(t*.027)],tB=[X+8,1.9+back*.2,2.6+back*.3];
     eye=eA.map((v,i)=>v+(eB[i]-v)*w);tgt=tA.map((v,i)=>v+(tB[i]-v)*w);}
   const fw=norm([tgt[0]-eye[0],tgt[1]-eye[1],tgt[2]-eye[2]]),rt=norm(cross(fw,[0,1,0])),up=cross(rt,fw);
