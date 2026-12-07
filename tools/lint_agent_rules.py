@@ -80,6 +80,13 @@ def lint_work(path, src, in_gallery):
             errs.append("SEN:センサー(%s)を使うのに buttons に name:'%s' が無い(操作バーに並べる)" % (nm, nm))
     if re.search(r"return\s+false\s*;", src) and "APKit.isUI" not in src:
         errs.append("UI:return false(preventDefault)があるのに APKit.isUI を呼んでいない")
+    if in_gallery and re.search(r"""id=["']hint["']""", src):
+        try:
+            cfg = json.loads(read(ROOT / "tools" / "poster-config.json")).get(rel.split("/")[-1] if "/" not in rel else rel, {})
+        except Exception:
+            cfg = {}
+        if "#hint" not in (cfg.get("hide") or []):
+            errs.append("PST:#hint がある作品は tools/poster-config.json の hide に \"#hint\" が要る(ポスターに操作説明が写る)")
     if in_gallery:
         t = re.search(r"<title>([^<]*)</title>", src)
         if not t or not re.match(r"^[^—]+—\s*\S+", t.group(1)):
@@ -113,6 +120,8 @@ def lint_gallery(html, entries):
         missing = [n for n in names if n not in listed]
         if missing:
             errs.append("G4:Published works に載っていない作品: %s" % ", ".join(missing))
+        elif [n for n in listed if n in names] != names:
+            errs.append("G11:Published works の並びが CURRENT→LOG上から の順になっていない(新作はRAINBOW RIVERの直後)")
     if len(re.findall(r'<button class="entry"', html)) != len(re.findall(r'<button class="entry"[^>]*>.*?</button>', html, re.S)):
         errs.append("G5:<button class=entry> が閉じていない")
     # LOG は新しい順(art-vNN は上から非増加)
