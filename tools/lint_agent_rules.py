@@ -121,6 +121,12 @@ def lint_gallery(html, entries):
         if b > a:
             errs.append("G6:LOG の並びが新しい順でない(v%d の下に v%d)" % (a, b))
             break
+    sm = ROOT / "sitemap.xml"
+    if sm.exists():
+        smt = read(sm)
+        for op, _, _, _ in entries:
+            if op.startswith("art-v") and "/" + op[:-5] not in smt:
+                errs.append("G10:sitemap.xml に /%s が無い(作品の昇格時に足す。AGENTS.mdには書かれていなかった手順)" % op[:-5])
     scripts = "".join(re.findall(r"<script[^>]*>(.*?)</script>", html, re.S))
     if re.search(r'data-src\s*=\s*"', scripts):
         errs.append('G7:JS内に data-src=" の文字列がある(posters/og生成が作品と誤認する)')
