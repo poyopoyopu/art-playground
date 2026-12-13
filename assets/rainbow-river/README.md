@@ -129,3 +129,12 @@
 - 入れていない種と理由: チンアナゴ・ニシキアナゴ・ゲーミングチンアナゴ(砂から体を出す魚で群れで泳がない)、タツノオトシゴ(立って泳ぐ。ひれの作りも別)、アカエイ・ヒラメ・マコガレイ(平たく、帯では板に見える)、ウナギ・マアナゴ・ウツボ(細長く、帯の動きに合わない)、ハリセンボン・ディスカス(丸く見える。今の帯でもディスカスは0匹にしている)、レッドビーシュリンプ(色の絵が無く、関節で動く別の作り)、コウイカ(形のデータが無い)、ほかの茶色・灰色の魚(色が帯に足されない)
 - 作り方: `python3 make-fish3/prep3.py <元のGLBのフォルダ> <作業フォルダ>`(全種の色相を測りテクスチャを縮める)→ `node make-fish3/build3.mjs <元のGLBのフォルダ> <作業フォルダ> fish3_raw.glb` → `python3 fix_seams.py fish3_raw.glb fish3.glb` → `node make-fins/dump.mjs fish3.glb m3.json m3.bin` → m3.json の role が band の base を `<id>_lo` に書き換え → `python3 make-fins/build_fins.py m3.json m3.bin <元のGLBのフォルダ> fins3.bin`(ずれは最大0.02mm)
 - 元のGLB(97種の .glb と _lo.glb)は、Googleドライブ「なちゃっと新しい魚」フォルダの nachat-part01〜09.zip
+
+## 帯に入れなかった魚 fish4.glb / fins4.bin(2026-12-13 追加)
+
+fish3.glb に入れなかった、なちゃっと氏の新しい魚の残りを使うためのファイル(約3.9MB、fins4.binは約0.27MB)。おっちゃん「2でやって」(形の変わった魚を潜ったときの脇役に)と「せっかくデータあるなら使いたいよねー」(残りの茶色・灰色の魚も)を受けて作った。ページは最初の表示に使わず、イカ・エビを読んだあとで後から読む(読めなければ今までどおり)。
+- role: band(47種、帯に混ぜる)= aigo ainame blackmolly bluegill bora bristlenose donko gar garra gonzui hatahata hatchet herabuna hokke ikanago ishidai ishigakidai itou kamatsuka kamuruchi kanpachi kawahagi kobudai kue kuromutsu kusafugu madara mahata mahaze matoudai namazu otocinclus pandacory polypterus shimadojou shirogisu shiroguchi shirozake shishamo silverarowana sterbai suketoudara suzumedai torafugu tsubameuo umazurahagi yoshinobori。体長が30cm以上の種だけ近く用 `_hi`(元の形)も入れた(全部入れると約4.7MB)
+- 帯の置き場所: 測った色相のままだと茶色の所ばかりに集まるので、灰色・銀の魚は青の側(ヘラブナ160°〜シログチ220°)、ほかの何種かは緑・紫の側へ手で置いた(build4.mjs の HUE_FIX)。ページでは帯の総数を増やさず、色の近い種(6匹以上いるもの、近い4種)から1匹ずつ譲ってもらって1〜3匹にする(体長10cm以下は3匹、50cm以上は1匹、ほかは2匹)。体の薄い色の所は、ほかの魚と同じくその場所の帯の色に少し染まる
+- 入れていない種: グラスキャット(体のテクスチャがほとんど半透明で、帯の魚の描き方(alphaTest)では体が欠けて骨だけのように見える)、レッドビーシュリンプ(色の絵が無い)、コウイカ(形のデータが無い)
+- role: side(12種、潜ったときの砂地の脇役)= chinanago nishikianago gamingchinanago(砂から顔を出す)・hirame makogarei(砂の上に寝る。模型の+Zが目のある側)・akaei(砂の上で輪を描く)・tatsunootoshigo(立って漂う)・unagi maanago utsubo(くねって泳ぐ)・harisenbon discus_pigeon(上の方を漂う)。匹数はページの SIDE_DEF
+- 作り方: fish3 と同じ prep3.py の作業フォルダを使い `node make-fish4/build4.mjs <元のGLBのフォルダ> <作業フォルダ> fish4_raw.glb` → `python3 fix_seams.py fish4_raw.glb fish4.glb` → `node make-fins/dump.mjs fish4.glb m4.json m4.bin` → m4.json の role が band の base を `<id>_lo` に書き換え → `python3 make-fins/build_fins.py m4.json m4.bin <元のGLBのフォルダ> fins4.bin`(ずれは最大0.05mm)。node のスクリプトは @gltf-transform と meshoptimizer の入ったフォルダに置いて動かす
