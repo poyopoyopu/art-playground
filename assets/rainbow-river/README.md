@@ -118,3 +118,14 @@
 ## タップしたときの名前と説明 notes.js(2026-12-04 追加)
 
 潜っている間に魚をタップすると出す、和名とひとこと説明(98件: 帯の魚・ぬいぐるみ2つ・クロマグロ・アオリイカ)。キーはノード名。説明は図鑑で広く知られていることだけを短く書いた
+
+## なちゃっと氏の新しい魚 fish3.glb / fins3.bin(2026-12-13 追加)
+
+ムーちゃんが2026-12-13になちゃっと水族館(https://cda-social.github.io/aquarium/models-gallery.html 、CC0 1.0)から取った新しい97種のうち、33種を帯に、4つをまぎれこみ(1匹ずつ)に入れたもの(約2.9MB、fins3.binは約0.23MB)。ページは3つ目として読む(読めなければ今までの魚だけで動く)。作りは fish2.glb と同じ(帯=`_lo`、近く用`_hi`=元の形、512×320 WebP共有、meshopt圧縮)。まぎれこみは元の細かい形1つだけ(role: plush)。
+- 帯に入れた33種(色相/匹数の目安、*は手で置いた色相): demekin 16・kinki 10・betta 360・nenbutsu 17・nijimasu 19・ramynose 11・glowlight 23・oikawa_male 23・baratanago 300*・akahire 32・apisto 43・yamame 40・amago 44・iwana 42・kawamutsu 40・ayu 50・oikawa_female 51・yaritanago 39・motsugo 41・hakofugu 52*/3・tsunodashi 53/3・mongara 39/3・blackbass 80*・oikawa_male2 150*・congotetra 185*・sayori 195*・wakasagi 198*・ginbuna 200*・konoshiro 202*・sanma 205*・penguintetra 207*・tobiuo 215*・angelfish 235*/3(ほかは4匹)
+- 選び方: 新しい97種の多くは茶色〜オレンジ(色相20〜50°)で、もう帯に多い色だった。全部入れると帯の暖色の所ばかり伸び、ファイルも約8MB増えるので、①帯に少ない色(紫・黄緑〜緑・青)を埋める種 ②川の魚とテトラ ③赤のはっきりした種 ④銀の魚(fish2と同じく青の側)に絞った
+- 手で置いた色相: タイリクバラタナゴ(体の紫がかった光り方→紫の空きへ)、ブラックバス(黄緑)、オイカワ青緑(緑)、コンゴテトラ(虹色の体の青い所)、ハコフグ(黄色)、銀の魚とエンゼルフィッシュ(青の側)
+- まぎれこみ(role: plush、1匹ずつ): taiyaki(たい焼き)・plush_turq(ぬいぐるみのディスカス赤。idはturqだが中身は赤)・rakugaki(落書きのマダイ)・chibidai(ちびのマダイ)。ページの plushHue で置く場所、PLUSH_CHIP で📖の色
+- 入れていない種と理由: チンアナゴ・ニシキアナゴ・ゲーミングチンアナゴ(砂から体を出す魚で群れで泳がない)、タツノオトシゴ(立って泳ぐ。ひれの作りも別)、アカエイ・ヒラメ・マコガレイ(平たく、帯では板に見える)、ウナギ・マアナゴ・ウツボ(細長く、帯の動きに合わない)、ハリセンボン・ディスカス(丸く見える。今の帯でもディスカスは0匹にしている)、レッドビーシュリンプ(色の絵が無く、関節で動く別の作り)、コウイカ(形のデータが無い)、ほかの茶色・灰色の魚(色が帯に足されない)
+- 作り方: `python3 make-fish3/prep3.py <元のGLBのフォルダ> <作業フォルダ>`(全種の色相を測りテクスチャを縮める)→ `node make-fish3/build3.mjs <元のGLBのフォルダ> <作業フォルダ> fish3_raw.glb` → `python3 fix_seams.py fish3_raw.glb fish3.glb` → `node make-fins/dump.mjs fish3.glb m3.json m3.bin` → m3.json の role が band の base を `<id>_lo` に書き換え → `python3 make-fins/build_fins.py m3.json m3.bin <元のGLBのフォルダ> fins3.bin`(ずれは最大0.02mm)
+- 元のGLB(97種の .glb と _lo.glb)は、Googleドライブ「なちゃっと新しい魚」フォルダの nachat-part01〜09.zip
