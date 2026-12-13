@@ -240,6 +240,15 @@ async function onRequestGetAffiliateClicks({ env }) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    // オーナー除外: ?ap_owner=1 を一度開くとCookieが付き、以後の閲覧・流入を数えない(?ap_owner=0で解除)。
+    const ownerParam = url.searchParams.get('ap_owner');
+    if (ownerParam === '1' || ownerParam === '0') {
+      const cookie = ownerParam === '1'
+        ? 'ap_owner=1; Path=/; Max-Age=31536000; SameSite=Lax'
+        : 'ap_owner=; Path=/; Max-Age=0; SameSite=Lax';
+      return new Response(null, { status: 302, headers: { location: '/', 'set-cookie': cookie } });
+    }
+    const isOwner = /(?:^|;\s*)ap_owner=1(?:;|$)/.test(request.headers.get('cookie') || '');
     if (url.pathname === '/api/vote') {
       if (request.method !== 'POST') return new Response('Method Not Allowed', { status: 405 });
       return onRequestPost({ request, env, ctx });
@@ -302,7 +311,7 @@ export default {
     const isGalleryOpen = url.searchParams.get('ap_view') === '1';
     const isPublishedWork = /^\/art-v\d+-[^/]+\.html$/i.test(url.pathname);
     const isDirectDocument = request.headers.get('sec-fetch-dest') === 'document';
-    if (env.DB && (isGalleryOpen || (isPublishedWork && isDirectDocument))) {
+    if (!isOwner && env.DB && (isGalleryOpen || (isPublishedWork && isDirectDocument))) {
       // ギャラリー(index.html)のdata-srcと同じ形「art-vNN-xxx.html」(先頭の/なし・.htmlつき)で記録する
       let workPath = url.pathname.replace(/^\/+/, '');
       if (workPath && !/\.html$/i.test(workPath)) workPath += '.html';
@@ -314,7 +323,7 @@ export default {
     // 流入元は ?s=ig / ?s=tt(または utm_source)とリファラのホスト名だけ。IPやUAは記録しない。
     const dest = request.headers.get('sec-fetch-dest');
     const isGalleryTop = url.pathname === '/' || url.pathname === '/index.html';
-    if (env.DB && request.method === 'GET' && asset.ok && dest === 'document' && (isGalleryTop || isWorkPage(url.pathname))) {
+    if (!isOwner && env.DB && request.method === 'GET' && asset.ok && dest === 'document' && (isGalleryTop || isWorkPage(url.pathname))) {
       const landPath = isGalleryTop ? '/' : url.pathname;
       ctx.waitUntil(recordLanding(env.DB, landPath, cleanSource(url.searchParams.get('s') || url.searchParams.get('utm_source')), refererHost(request, url)));
     }
