@@ -15,6 +15,7 @@
        時=毎時0分から30秒、フィルムの「光もれ」(橙の光)が画面の端から差し込む。形の順番は時刻で決まる(同じ時刻なら誰が見ても同じ形)
      ・見ているだけで変わり続ける: 1分かけて光がゆっくり近づき(寄り)、虹の色合いも数分かけて自然にずれていく
      ・色: おっちゃんがムーちゃんに作ってもらった色見本(参考6枚から取った16進の色)に寄せて仕上げる。黒は色見本の黒まで持ち上げ、虹は少し落ち着かせる(色の値だけ使用)
+     ・ゆっくり大きく動き続ける(色の波・光の息・光芒の回転・漂う光の粒。コマごとのチカチカは無し)
      ・フィルムの質感: 止まった粒子(8秒かけて模様がゆっくり溶け替わる。チカチカさせない)、色の粒のしぶき、ときどき写る細い毛くず、わずかな揺れとちらつき、周辺減光
      ・触らなくていい(2026-12-13 おっちゃん「傾きとかいらない、自動で変化していくように、時計としての小さいアクションも」)。✦で次の形へ
      確認用: ?s=0〜5 で形を固定 / ?fast=1 で12秒ごとに入れ替わる / ?sec=0〜59 で秒(きらめきの位置)を固定 / ?leak=1 で光もれを出したまま / ?comet=0〜1・?ghost=0〜1 で流れ星・虹の輪を固定
@@ -79,12 +80,13 @@ float sdEll(vec2 q,vec2 r){float k0=length(q/r),k1=length(q/(r*r));return k0*(k0
 
 // 四方の星。size=大きさ、a=明るさ
 vec3 star(vec2 p,vec2 c,float size,float a,vec3 tint){
-  vec2 q=(p-c)/size;float r2=dot(q,q);
+  vec2 q=rot(.07*sin(uT*.11+c.x*3.))*(p-c)/size;float r2=dot(q,q);   // 光芒がゆっくり回る
   float px=uPx/size;
+  float lb=1.+.22*sin(uT*.33+c.y*7.);                     // 光芒がゆっくり伸び縮みする
   float core=exp(-r2/(0.0042*0.0042))*2.6+exp(-r2/(0.016*0.016))*.55+exp(-r2/(0.07*0.07))*.12;
   float sw=max(.0011,px*.9);
-  float sx=exp(-abs(q.y)/sw)*exp(-abs(q.x)/.075);
-  float sy=exp(-abs(q.x)/sw)*exp(-abs(q.y)/.095);
+  float sx=exp(-abs(q.y)/sw)*exp(-abs(q.x)/(.075*lb));
+  float sy=exp(-abs(q.x)/sw)*exp(-abs(q.y)/(.095*(2.-lb)));
   vec2 qd=rot(.785398)*q;
   float sd=(exp(-abs(qd.y)/sw)*exp(-abs(qd.x)/.022)+exp(-abs(qd.x)/sw)*exp(-abs(qd.y)/.022))*.35;
   float s=core+(sx+sy)*1.5+sd;
@@ -98,8 +100,8 @@ vec3 glint(vec2 p,vec2 g,float a){vec2 d=p-g;float r2=dot(d,d);
 // ---- 6つの形。col=光、dens=色のしぶきの濃さ ----
 // 0 HALO
 vec3 sHalo(vec2 p,out float dens){
-  float br=1.+.018*sin(uT*.45);
-  vec2 q=rot(.03*sin(uT*.07))*(p-vec2(0.,-.03));
+  float br=1.+.035*sin(uT*.42);
+  vec2 q=rot(.07*sin(uT*.09))*(p-vec2(0.,-.03));
   vec2 r=vec2(.33,.60)*br;
   float d=sdEll(q,r);
   float a=atan(q.y*r.x,q.x*r.y);
@@ -111,16 +113,16 @@ vec3 sHalo(vec2 p,out float dens){
   fill=mix(fill,vec3(1.6,.75,.32),smoothstep(-.3,-.62,q.y)*.5*w);
   col=mix(col,fill,1.-smoothstep(-.03,.05,d));
   float side=max(0.,-cos(a))*(.35+.65*smoothstep(.5,-.3,sin(a)));
-  float hb=.2+.3*side+.03*sin(uT*.05+a);
+  float hb=.2+.3*side+.07*sin(a*2.-uT*.35);              // 色が輪に沿って流れる
   float xo=clamp((d-.01)/.13,0.,1.);
   float band=g2(d-.05,.075)*(.3+1.*smoothstep(.1,-.6,q.y)+.35*side);
   col*=1.-.6*band;
   vec3 rb=spec(mix(hb-xo*.12,hb+xo*.12,side));
   rb=mix(rb,vec3(dot(rb,vec3(.35))),.25*side);
-  col+=rb*band*1.8;
+  col+=rb*band*1.8*(.85+.25*sin(a*3.+uT*.5));
   col+=star(p,vec2(0.,-.02),1.,1.,WARM);
   float th=PI*.5-TAU*uSec;
-  col+=glint(p,vec2(0.,-.03)+rot(-.03*sin(uT*.07))*(r*vec2(cos(th),sin(th))),1.);
+  col+=glint(p,vec2(0.,-.03)+rot(-.07*sin(uT*.09))*(r*vec2(cos(th),sin(th))),1.);
   dens=exp(-abs(d-.02)/.13)*(.55+.8*smoothstep(0.,-.7,q.y))+.06;
   return col;
 }
@@ -128,14 +130,14 @@ vec3 sHalo(vec2 p,out float dens){
 vec3 sHorizon(vec2 p,out float dens){
   vec2 c=vec2(-.78,-.86);float R=1.16;
   vec2 q=p-c;float d=length(q)-R;float an=atan(q.y,q.x);
-  float ts=.86+.05*sin(uT*.05);
+  float ts=.86+.10*sin(uT*.06);
   float sunw=cos(an-ts);
   vec3 col=vec3(.012,.012,.022);
   float od=max(d,0.),id=max(-d,0.);
   float lit=.35+.65*pow(.5+.5*sunw,1.2);
   // 外: 白→青→紫の大気
   vec3 outer=vec3(.88,.92,1.)*exp(-od/.05)*1.1+vec3(.26,.44,1.1)*exp(-od/.22)*1.15+vec3(.26,.2,.66)*exp(-od/.55)*.55;
-  outer*=lit*smoothstep(-.03,.03,d);
+  outer*=lit*smoothstep(-.03,.03,d)*(1.+.18*sin(an*7.-uT*.45));   // 大気の光が縁に沿って流れる
   outer+=vec3(.20,.30,.85)*exp(-od/.35)*.25*smoothstep(-.03,.03,d);
   // 内: 縁の内側が橙に灼け、中心は闇
   vec3 inner=vec3(1.3,.58,.24)*exp(-id/.05)*.9+vec3(.9,.3,.09)*exp(-id/.16)*.42+vec3(.4,.1,.03)*exp(-id/.4)*.12;
@@ -157,19 +159,19 @@ vec3 sBow(vec2 p,out float dens){
   vec3 col=vec3(.01,.015,.035);
   // 青い光の流れ(左で太く白い)
   float x=p.x;
-  float yc=-.06-.22*x+.10*sin(2.4*x+.6+uT*.05)+.04*sin(5.*x-uT*.08);
+  float yc=-.06-.22*x+.10*sin(2.4*x+.6+uT*.22)+.04*sin(5.*x-uT*.35);
   float wdt=.16+.24*smoothstep(.35,-.6,x);
   float dy=p.y-yc;
   float st=g2(dy,wdt);
   vec3 stream=mix(vec3(.18,.36,1.),vec3(.95,.97,1.)*1.5,g2(dy,wdt*.45)*smoothstep(.4,-.55,x))*st*1.1;
-  stream*=.8+.35*fbm(vec2(p.x*3.-uT*.06,dy*5.));
+  stream*=.8+.35*fbm(vec2(p.x*3.-uT*.28,dy*5.));
   stream+=vec3(.12,.26,.85)*exp(-length(p-vec2(-.45,.75))/.45)*.55;
   stream+=vec3(.10,.22,.7)*g2(dy-.05,wdt*2.2)*.25;
   col+=stream*smoothstep(-.01,.03,d);
   // 虹: 星に近い方から 赤→橙→黄→緑→青
   float s=clamp(d/.16,0.,1.);
   float bandA=g2(d-.06,.065)*smoothstep(0.,.02,d);
-  float bright=.35+.9*smoothstep(1.25,.35,an);
+  float bright=(.35+.9*smoothstep(1.25,.35,an))*(.8+.3*sin(an*6.-uT*.5));
   vec3 rb=spec(.10+s*.66);rb=mix(rb,vec3(dot(rb,vec3(.4))),.22);
   col*=1.-.5*bandA;
   col+=rb*bandA*bright*1.35;
@@ -190,11 +192,11 @@ vec3 cArc(vec2 p,vec2 O,vec2 ctr,float R,float dir,out float dd){
   float od=max(d,0.);
   vec3 c=(vec3(.9,.93,1.)*exp(-od/.09)*1.25+vec3(.24,.40,1.05)*exp(-od/.3)*1.35+vec3(.12,.18,.55)*exp(-od/.7)*.5)*smoothstep(-.03,.04,d);
   c+=spec(.12+clamp((d+.03)/.06,0.,1.)*.62)*g2(d+.01,.026)*.7;
-  return c*f;
+  return c*f*(.8+.3*sin(sa*4.-uT*.6));                   // 光が弧に沿って流れる
 }
 vec3 sCross(vec2 p,out float dens){
   vec2 O=vec2(.02,.0);float R=.62;
-  float ph=.55+.12*sin(uT*.04);
+  float ph=.55+.18*sin(uT*.09);
   vec2 dirv=vec2(cos(ph),sin(ph));
   vec2 cA=O+R*vec2(-dirv.y,dirv.x)*vec2(1.,1.);  // 左上
   vec2 cB=O-R*vec2(-dirv.y,dirv.x);              // 右下
@@ -220,7 +222,7 @@ float ridge(float x,int i){
   float fi=float(i);
   float y0=-.04-.30*fi-.08*fi*fi;
   float a=.10+.035*fi;
-  float s=uT*.012*(1.+.4*fi);
+  float s=uT*.035*(1.+.4*fi);
   return y0+a*sin(x*(2.4-.4*fi)+1.3+fi*2.1+s)+a*.45*sin(x*(4.7+fi)+fi*.7-s*1.3);
 }
 vec3 sDunes(vec2 p,out float dens){
@@ -237,7 +239,7 @@ vec3 sDunes(vec2 p,out float dens){
     vec3 body=mix(vec3(.006,.018,.01),lit,exp(-max(h,0.)/(.075+.04*float(i))));
     float cov=smoothstep(-.03,.004,h);
     col=mix(col,body,cov);
-    col+=vec3(.45,.72,.92)*exp(min(h,0.)/.09)*(1.-cov)*.55;  // 丘の上のもや
+    col+=vec3(.45,.72,.92)*exp(min(h,0.)/.09)*(1.-cov)*.55*(.75+.4*fbm(vec2(p.x*2.-uT*.12,float(i))));  // 丘の上のもや(流れる)
     dens+=exp(-abs(h-.03)/.07)*.5*shade;
   }
   col+=star(p,vec2(0.,.30),1.15,1.15,vec3(1.,.84,.62));
@@ -256,7 +258,7 @@ vec3 sRiver(vec2 p,out float dens){
     float gy=max(yh-p.y,0.);
     float z=.32/(gy+.012);
     float X=p.x*z;
-    float xc=.55*sin(z*.55+.9+uT*.04)+.22*sin(z*1.7+2.)+.18;
+    float xc=.55*sin(z*.55+.9+uT*.10)+.22*sin(z*1.7+2.)+.18;
     float W=.14;
     float s=(X-xc)/W;
     float band=g2(s,1.)*smoothstep(yh+.02,yh-.01,p.y);
@@ -273,7 +275,7 @@ vec3 sRiver(vec2 p,out float dens){
   col+=star(p,vec2(0.,.36),.9,1.,WARM);
   // きらめきは地平線から手前へ流れてくる
   float zg=mix(30.,1.2,uSec*uSec);
-  float xcg=.55*sin(zg*.55+.9+uT*.04)+.22*sin(zg*1.7+2.)+.18;
+  float xcg=.55*sin(zg*.55+.9+uT*.10)+.22*sin(zg*1.7+2.)+.18;
   vec2 gp=vec2(xcg/zg,yh-(.32/zg-.012));
   col+=glint(p,gp,.85*smoothstep(0.,.05,uSec)*smoothstep(1.,.92,uSec));
   return col;
@@ -321,7 +323,7 @@ void main(){
   // わずかなフィルムの揺れ(コマごとに跳ねさせず、ゆっくり漂う)
   vec2 weave=vec2(sin(uT*.23),cos(uT*.19))*.0004;
   vec2 p=(fc-.5*uRes)/sc*2.+weave;
-  hueShift=.055*sin(uT*.021)+.03*sin(uT*.0087+1.3);
+  hueShift=.055*sin(uT*.021)+.03*sin(uT*.0087+1.3)+.035*sin(length(p)*5.-uT*.4);   // 色の波が中心から外へ流れる
   float dA,dB;
   vec3 cA=scene(uA,p*uZA,dA);
   vec3 col=cA;float dens=dA;
@@ -338,10 +340,18 @@ void main(){
   // 星の閃き(毎分0秒)
   col*=1.+uFlare*.25;
   // 色のしぶき(2段の大きさ。ゆっくり漂う)
-  vec2 pp=p+vec2(sin(uT*.05),cos(uT*.037))*.007;
+  vec2 pp=p+vec2(uT*.004+.01*sin(uT*.07),uT*.009);        // 粒は明滅せずに、ゆっくり上へ流れる
   col+=spray(pp,clamp(dens,0.,1.)*.10,.0085,1.)*.9;
   col+=spray(pp*1.0+.37,clamp(dens,0.,1.)*.05,.019,5.)*1.1;
   col+=spray(pp+.11,.012,.011,11.)*vec3(.8,.85,1.)*.6;   // 全体にうすく散る星屑
+  // 光がゆっくり息をする
+  col*=1.+.09*sin(uT*.45)+.05*sin(uT*.17+1.);
+  // 大きくぼけた光の粒(ゆらゆら漂いながら昇る)
+  {vec2 mq=p*vec2(1.,1.)+vec2(.03*sin(uT*.21),uT*.018);
+   vec2 mid=floor(mq/.34);vec3 mr=h32(mid+17.);
+   vec2 mc=(mid+.2+.6*mr.xy)*.34+vec2(.02*sin(uT*.3+mr.z*6.),0.);
+   float md=length(mq-mc);float mrad=.012+.03*mr.z;
+   col+=mix(spec(mr.y),vec3(1.),.4)*smoothstep(mrad,mrad*.3,md)*step(.45,mr.x)*(.05+.10*dens)*(.7+.3*sin(uT*.4+mr.x*9.));}
   // 5分ごとの流れ星(虹の尾)
   if(uComet.x>=0.){
     vec2 dir=normalize(vec2(1.,-.28-.35*uComet.y));
