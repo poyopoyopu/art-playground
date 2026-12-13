@@ -15,6 +15,8 @@
      ・時計として: 秒=いちばん明るい弧の上を、ひとつのきらめきが1分かけて進む(秒針)。分=毎分0秒、画面が粒にほどけて次の形に焼き直され、星が一瞬強く光る。
        毎秒=星が小さく脈打つ。5分ごと(0・15・30・45分以外)=虹の尾をひく流れ星が1本横切る。15・30・45分=星から虹の輪がふわっと広がる。
        時=毎時0分から30秒、フィルムの「光もれ」(橙の光)が画面の端から差し込む
+     ・幻想的に(2026-12-13 おっちゃん「幻想的な感じがもっと欲しい」): 光は細い線でなく太くにじむ帯+大きな光暈+内側の淡い光、光の中に流れる淡いもや、
+       縁は内側が橙〜赤で外へ黄・緑・青、遠くの淡い光の層と手前の大きなぼけ(0〜2つ)、星にやわらかい光輪、光る塵は光の中だけ、暗い所は深い紺
      ・見ているだけで変わり続ける: 1分かけて光がゆっくり近づき(寄り)、虹の色合いも数分かけて自然にずれていく
      ・色: おっちゃんがムーちゃんに作ってもらった色見本(参考6枚から取った16進の色)に寄せて仕上げる。黒は色見本の黒まで持ち上げ、虹は少し落ち着かせる(色の値だけ使用)
      ・動きは大きく遅く: 光が約20秒でゆっくり息をする、弧がゆっくり回り光の当たる場所が移る(コマごとのチカチカは無し)
@@ -47,7 +49,7 @@ const FS=`#version 300 es
 precision highp float;
 uniform vec2 uRes;      // 描画の画素数
 uniform float uT;       // 秒(ゆっくりした動き用)
-uniform vec4 uGA[18],uGB[18];  // 入れ替わり元・先の光の設計図(毎分その場で作る。JSのcompose参照)
+uniform vec4 uGA[20],uGB[20];  // 入れ替わり元・先の光の設計図(毎分その場で作る。JSのcompose参照)
 uniform float uMix;     // 0→1 入れ替わり
 uniform float uSec;     // 0〜1 分の中の位置(秒針のきらめき)
 uniform float uFlare;   // 毎分0秒の星の閃き
@@ -91,7 +93,8 @@ vec3 star(vec2 p,vec2 c,float size,float a,vec3 tint){
   float sy=exp(-abs(q.x)/sw)*exp(-abs(q.y)/(.095*(2.-lb)));
   vec2 qd=rot(.785398)*q;
   float sd=(exp(-abs(qd.y)/sw)*exp(-abs(qd.x)/.022)+exp(-abs(qd.x)/sw)*exp(-abs(qd.y)/.022))*.35;
-  float s=core+(sx+sy)*1.5+sd;
+  float rr=sqrt(r2);
+  float s=core+(sx+sy)*1.5+sd+exp(-r2/(.06*.06))*.22+exp(-pow((rr-.10)/.025,2.))*.05;   // やわらかい光輪
   return tint*s*a*(1.+uTick*.10);
 }
 const vec3 WARM=vec3(1.,.9,.78);
@@ -100,9 +103,9 @@ vec3 glint(vec2 p,vec2 g,float a){vec2 d=p-g;float r2=dot(d,d);
   return vec3(1.,.96,.9)*(exp(-r2/(.0045*.0045))*1.6+exp(-r2/(.02*.02))*.35)*a+star(p,g,.35,.45*a,WARM);}
 
 // ---- 光の形はその場で生まれる。col=光、dens=色のしぶきの濃さ ----
-// 設計図(18個のvec4): [0]=雰囲気の番号,弧の本数,いちばん明るい場所xy
+// 設計図(20個のvec4): [0]=雰囲気の番号,弧の本数,いちばん明るい場所xy
 //   弧ごとに5つ: 中心xy・半径・縦横比 / 傾き・光の当たる場所・光の長さ・にじみ幅 / 光の色rgb・明るさ / 遠いにじみの色rgb・虹の縁の強さ / 虹の色の始まり・虹の幅・芯の強さ・有無
-//   [16][17]=星 xy・大きさ・明るさ
+//   [16][17]=星 xy・大きさ・明るさ / [18][19]=手前のぼけ xy・半径・明るさ
 vec4 G(int s,int k){return s==0?uGA[k]:uGB[k];}
 vec3 arcLight(vec2 p,int s,int i,out float dd,out float win){
   int b=1+i*5;
@@ -116,13 +119,16 @@ vec3 arcLight(vec2 p,int s,int i,out float dd,out float win){
   float sc=a1.y+.10*sin(uT*.031+fi*4.);                  // 光の当たる場所がゆっくり移る
   float dt=mod(t-sc+PI,TAU)-PI;
   float w=exp(-dt*dt/(a1.z*a1.z));
-  float gw=a1.w,od=max(d,0.);
-  float core=g2(d,.015*gw)*a4.z;
-  float halo=exp(-od/(.17*gw))*smoothstep(-.12*gw,.06,d);
-  float wide=exp(-od/(.55*gw))*smoothstep(-.28*gw,.10,d);
-  vec3 c=vec3(1.,.98,.96)*core*1.1+a2.rgb*halo*1.0+a3.rgb*wide*.8;
-  float fx=clamp((d+.03*gw)/(.30*gw),0.,1.);
-  c+=spec(a4.x+fx*a4.y)*g2(d-.08*gw,.11*gw)*a3.a;        // 縁に出る虹
+  float gw=a1.w,od=max(d,0.),id=max(-d,0.);
+  float mist=.7+.6*fbm(q*1.6+vec2(uT*.015,-uT*.011)+fi*3.);   // 光の中の淡いもや(ゆっくり流れる)
+  float core=exp(-d*d/(.045*.045*gw*gw))*a4.z;               // 太く柔らかい白い芯
+  float band=exp(-od/(.14*gw))*exp(-id/(.05*gw));            // 光の帯(内側にも少しにじむ)
+  float halo=exp(-od/(.15*gw))*smoothstep(-.20*gw,.05,d);    // 外へ大きく広がる光暈
+  float wide=exp(-od/(.5*gw))*smoothstep(-.30*gw,.12,d);      // さらに遠くまで満ちる光
+  float inner=exp(-id/(.22*gw))*.18;                         // 内側の淡い光
+  vec3 c=vec3(1.,.98,.96)*core+mix(a2.rgb,vec3(1.),.35)*band*.9+(a2.rgb*halo*.6+a3.rgb*(wide*.3+inner))*mist;
+  float fx=clamp((d+.12*gw)/(.42*gw),0.,1.);
+  c+=spec(a4.x+fx*a4.y)*g2(d-.02*gw,.16*gw)*a3.a;        // 縁に出る虹(内側が橙〜赤、外へ黄・緑・青)
   c*=w*a2.a*(.85+.2*sin(t*3.-uT*.35+fi*2.))*a4.w;         // 光が弧に沿って流れる
   dd=d;win=w*a4.w;
   return c;
@@ -136,7 +142,9 @@ vec2 arcPoint(int s,float dtOff,float lift){
 }
 vec3 gen(vec2 p,int s,out float dens){
   vec4 g0=G(s,0);
-  vec3 col=vec3(.012,.014,.03)+G(s,4).rgb*exp(-length(p-g0.zw)/.9)*.10;
+  vec3 col=vec3(.010,.015,.040);                                       // 暗いところは深い紺
+  col+=G(s,4).rgb*exp(-length(p-g0.zw)/.8)*.08;
+  col+=G(s,3).rgb*exp(-length(p+g0.zw*.8-vec2(.0,.1))/1.3)*.05;     // 遠くの淡い光の層
   dens=.05;
   for(int i=0;i<3;i++){
     if(float(i)>=g0.y)break;
@@ -147,6 +155,15 @@ vec3 gen(vec2 p,int s,out float dens){
   for(int j=0;j<2;j++){
     vec4 st=G(s,16+j);
     if(st.w>0.)col+=star(p,st.xy,st.z,st.w,mix(WARM,vec3(.98,.97,1.),step(.5,fract(st.z*7.31))));
+  }
+  // 手前の大きなぼけ(ゆっくり漂う)
+  for(int j=0;j<2;j++){
+    vec4 bk=G(s,18+j);
+    if(bk.w>0.){
+      vec2 bc=bk.xy+vec2(sin(uT*.04+float(j)*2.),cos(uT*.033+float(j)))*.03;
+      float bd=length(p-bc)/bk.z;
+      col+=mix(G(s,3).rgb,vec3(1.,.95,.9),.5)*(smoothstep(1.,.85,bd)*(.6+.4*smoothstep(.5,.95,bd)))*bk.w;
+    }
   }
   // 秒針のきらめき: いちばん明るい弧の上を1分かけて進む
   float sw=G(s,2).z;
@@ -180,7 +197,8 @@ vec3 grade(vec3 c,int i){
   c=mix(vec3(l),c,.97);                                  // 虹はほぼそのまま
   vec3 tone=mix(mix(D,S,smoothstep(0.,.28,l)),mix(L,vec3(1.,.98,.96),smoothstep(.75,1.,l)),smoothstep(.22,.7,l));
   c=mix(c,tone*(.55+.45*l/max(dot(tone,vec3(.3,.55,.15)),.02)),.12*(1.-.7*smoothstep(.1,.5,ch)));
-  return D+c*(1.-D);                                     // 黒を色見本の黒に持ち上げる
+  vec3 Dn=mix(D,vec3(.022,.032,.080),.55);               // 黒は色見本の黒と深い紺の間まで持ち上げる(真っ黒にしない)
+  return Dn+c*(1.-Dn);
 }
 
 void main(){
@@ -207,7 +225,7 @@ void main(){
   col*=1.+uFlare*.25;
   // 色のしぶき(光の濃い所にだけ、ごく少し。参考に星空は無いので散らさない)
   vec2 pp=p+vec2(.006*sin(uT*.05),.006*cos(uT*.037));
-  col+=spray(pp,clamp(dens,0.,1.)*.025,.0085,1.)*.8;
+  col+=spray(pp,clamp(dens,0.,1.)*.05,.0085,1.)*.8;      // 光の中だけに光る塵
   col+=spray(pp+.11,.002,.011,11.)*vec3(.8,.85,1.)*.5;   // ごくまれな白い塵
   // 光がゆっくり息をする(唯一の全体の動き。周期約20秒)
   col*=1.+.10*sin(uT*.31);
@@ -309,10 +327,10 @@ function compose(seed){
   for(let i=0;i<4;i++)r();
   const R=(a,b)=>a+(b-a)*r(),pick=a=>a[Math.floor(r()*a.length)],TAU=Math.PI*2;
   // 光の色 [光の色, 遠いにじみの色]
-  const C={cool:[[.30,.48,1.10],[.14,.20,.62]],ice:[[.55,.70,1.15],[.20,.30,.70]],warm:[[1.20,.50,.18],[.45,.14,.10]],
+  const C={cool:[[.32,.52,1.15],[.12,.22,.70]],ice:[[.62,.78,1.20],[.18,.32,.80]],warm:[[1.25,.52,.18],[.60,.16,.08]],
     rose:[[1.05,.45,.60],[.35,.14,.45]],violet:[[.62,.36,1.05],[.22,.14,.55]],green:[[.40,.85,.40],[.10,.32,.38]],gold:[[1.15,.66,.30],[.38,.18,.08]]};
-  const MOOD=[['cool','ice','violet'],['cool','ice','green'],['cool','violet','warm'],['rose','violet','warm'],['green','ice','cool'],['warm','gold','rose']];
-  const G=new Float32Array(72),set=(k,v)=>G.set(v,k*4);
+  const MOOD=[['ice','cool','warm'],['ice','cool','green'],['ice','warm','cool'],['warm','ice','rose'],['green','ice','warm'],['warm','ice','gold']];
+  const G=new Float32Array(80),set=(k,v)=>G.set(v,k*4);
   const mood=Math.floor(r()*6);
   const n=r()<.3?1:(r()<.65?2:3);
   const ax=R(-.30,.30),ay=R(-.55,.55);
@@ -329,14 +347,14 @@ function compose(seed){
     }else{[cx,cy,rad,asp,ro,t0]=base;rad*=R(1.15,1.6);t0+=R(-.5,.5);sw=R(.3,1.0)/Math.sqrt(rad);}
     if(i===0)base=[cx,cy,rad,asp,ro,t0];
     const veil=i>0&&r()<.3;                                // うしろの淡いもや
-    const gw=veil?R(2.2,3.2):R(.6,1.6);
-    const [h,w]=C[pick(MOOD[mood])].map(c=>c.map(v=>v*R(.92,1.08)));
-    const fr=i===rainbow?R(.9,1.3):R(.2,.7);
+    const gw=veil?R(1.7,2.3):R(.8,1.6);
+    const [h,w]=C[i===0?pick(['ice','ice','cool','warm']):pick(MOOD[mood])].map(c=>c.map(v=>v*R(.92,1.08)));
+    const fr=i===rainbow?R(.8,1.1):R(.3,.6);
     set(1+i*5,[cx,cy,rad,asp]);
     set(2+i*5,[ro,t0,sw,gw]);
-    set(3+i*5,[h[0],h[1],h[2],i===0?R(.85,1.05):veil?R(.35,.55):R(.4,.7)]);
+    set(3+i*5,[h[0],h[1],h[2],i===0?R(.85,1.05):veil?R(.18,.32):R(.4,.7)]);
     set(4+i*5,[w[0],w[1],w[2],fr]);
-    set(5+i*5,[R(0,.35),R(.35,.7),veil?0:(i===0?R(.6,1.1):R(.2,.6)),1]);
+    set(5+i*5,[R(.08,.16),R(.5,.62),veil?0:(i===0?R(.6,1.1):R(.2,.6)),1]);
   }
   const ns=r()<.12?0:(r()<.6?1:2);
   for(let j=0;j<ns;j++){
@@ -349,6 +367,9 @@ function compose(seed){
     x=Math.max(-.42,Math.min(.42,x));y=Math.max(-.85,Math.min(.85,y));
     set(16+j,[x,y,R(.45,1.05)*(j?.8:1),R(.75,1.05)]);
   }
+  // 手前の大きなぼけ 0〜2つ
+  const nb=r()<.35?0:(r()<.6?1:2);
+  for(let j=0;j<nb;j++)set(18+j,[R(-.45,.45),R(-.9,.9),R(.08,.22),R(.03,.06)]);
   return G;
 }
 /*GEN-END*/
