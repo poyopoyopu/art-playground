@@ -40,6 +40,10 @@
        茶色・灰色の47種は帯に1〜3匹ずつ、色の近い種から1匹ずつ譲ってもらって混ぜる(帯の総数は約1000匹のまま)。グラスキャットは体がほぼ透けているので入れていない。
        形の変わった12種(チンアナゴ・ニシキアナゴ・ゲーミングチンアナゴ・ヒラメ・マコガレイ・アカエイ・タツノオトシゴ・ウナギ・マアナゴ・ウツボ・ハリセンボン・ディスカス)は、
        潜っている間に帯の下に出す小さな砂地の脇役。潜っているときの角度に「砂地」(5)を足した。📖の「潜ると砂地に」から追いかけられ、タップでも名前が出る。?more=0(fish4を読まない)、?side=0(砂地を出さない)
+     砂地を時計に(同日 おっちゃん「全部やって」): 潜っている間のカメラの角度は、潜ってからの時間ではなく時計で決まる(1分に1つ、分の1の位で 0横 1斜め前 2真上 3後ろ斜め 4砂地 5横 6下から 7斜め前 8後ろ斜め 9砂地。
+       各分の53秒から動き、0秒の光の波ちょうどに次の角度に着く)。毎分0秒にチンアナゴ3種が一斉に砂へ引っこみ、ゆっくり顔を出す。正時の1分間はカメラが砂地へ降り、
+       チンアナゴはそろって波のようにゆれ、エイは大きな輪、ヒラメ・カレイは浮いて輪に沿って泳ぎ、ウナギ・アナゴ・ウツボ・ハリセンボン・ディスカスは砂地のまわりを同じ向きに回る。
+       📖で選んだ魚の追いかけは今まで通り優先。?fast=1 では20秒が1分で、正時は15分ごと(約5分おき)。?shot=0〜5 で角度を止めると時計の角度は使わない。
      テスト用: ?diveflow=倍率(潜っている間に何倍遅くするか、既定2.5)、?mouth=0(エラを止める)、?jaw=1(やめた口パクを戻す)、?sz=乗数(潜っている間の魚の大きさの差。既定0.45)、?squid=0(イカを出さない)、?sqn=イカの杯数、?shot=0〜5(潜っている間のカメラをその角度に止める。0横 1斜め前 2真上 3後ろ斜め 4下から 5砂地)、?ev=1〜4(読み込み後すぐにその見どころ)、?fast=1(見どころの間隔を20秒に)、?n=匹数、?dpr=、?caust=揺れる光の倍率(0で消える)、?shade=0(群れの影を消す)、?fins=0(ひれを動かさない)、?dbg=1(__rrShade()で影の数字)。 -->
 <html lang="ja">
 <head>
@@ -891,6 +895,15 @@ function clockMinute() {
   if (FAST) { const s = Math.floor(Date.now() / 1000); return { abs: Math.floor(s / 20), m: Math.floor(s / 20), s: (s % 20) * 3 }; }
   return { abs: Math.floor(Date.now() / 60000), m: now.getMinutes(), s: now.getSeconds(), h: now.getHours() };
 }
+// 小数の秒まで。潜っている間のカメラの角度と砂地の動きに使う(?fast=1 では20秒を1分として、秒は3倍で進む)
+function clockF() {
+  const ms = Date.now();
+  if (FAST) { const t = ms / 1000, abs = Math.floor(t / 20); return { abs, m: abs, sf: (t - abs * 20) * 3 }; }
+  const d = new Date(ms);
+  return { abs: Math.floor(ms / 60000), m: d.getMinutes(), sf: d.getSeconds() + d.getMilliseconds() / 1000, h: d.getHours() };
+}
+// 正時の1分間(?fast=1 では15分ごと=約5分おき)
+function isHourMin(m) { return FAST ? m % 15 === 0 : m === 0; }
 function typeForMinute(m) {
   const k = m % 5;
   // 潜っている間は「ほどける→並び直す」と「潜る」は出さない(2026/12/03 おっちゃん「Dive中は入れ替わり無しにして欲しいな」)
@@ -987,9 +1000,19 @@ const _cp = new THREE.Vector3(), _cl = new THREE.Vector3();
 // 潜っている間のカメラの巡回(2026/12/03 おっちゃん「正面からとか色々な角度から眺めたいな」→「両方」=自動で巡る+指で回す)
 // 横 → 斜め前(群れが向かってくる) → 真上 → 後ろ斜め → 下から、を1つ約26秒(19秒とどまり、7秒かけて次へ)。
 // 位置は「川のその場所」からのずらしで持ち、となりの角度へは、ずらしどうしを混ぜて移る(真上と下からは隣にしない=途中で群れの中を通らない)
-const SHOT_HOLD = 19, SHOT_MOVE = 7, SHOT_N = 6;   // 6つ目の SAND(砂地)は、fish4.glb の脇役が出せるときだけ
+const SHOT_N = 6;   // 6つ目の SAND(砂地)は、fish4.glb の脇役が出せるときだけ
 const SHOT_FIX = Q.has('shot') ? +Q.get('shot') : -1;   // テスト用: ?shot=0〜5 でその角度に止める(5砂地は fish4 があるとき)
 const SHOT_NAME = ['SIDE', 'AHEAD', 'ABOVE', 'BEHIND', 'BELOW', 'SAND'];
+// 潜っている間の角度は時計で決める(2026/12/13 おっちゃん「全部やって」): 1分に1つ、分の1の位で。4と9は砂地、正時の1分間も砂地。
+// 角度の移り変わりは各分の53秒から7秒かけて、0秒(帯の光の波)ちょうどに次の角度に着く
+const SHOT_BY10 = [0, 1, 2, 3, 5, 0, 4, 1, 3, 5];
+const SHOT_SWITCH = 53;
+let shotNoteMin = -1, sandMin = -1, hourW = 0, paradeW = 0;
+function shotForMinute(m, sandOk) {
+  if (sandOk && isHourMin(m)) return 5;
+  const s = SHOT_BY10[((m % 10) + 10) % 10];
+  return s === 5 && !sandOk ? (m % 10 === 4 ? 2 : 4) : s;
+}
 const _so = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
 function shotOffsets(s, uc, T, wd, outPos, outLook) {
   riverAt(uc, RA);
@@ -1017,8 +1040,10 @@ function shotOffsets(s, uc, T, wd, outPos, outLook) {
     outLook.set(0, 0.3 * wd, 0);
   } else {                // 砂地(2026/12/13): 帯の下の砂地と脇役を斜め上から見る。帯の魚は画面の上の方を流れていく
     const sg = sandSignAt(RA.n[1]), nx = RA.n[0] * sg, ny = RA.n[1] * sg, D = sandDist();
-    outPos.set(nx * D * 0.42, ny * D * 0.42, 1.55 * wd);
-    outLook.set(nx * D * 0.86, ny * D * 0.86, 0.22 * wd);
+    // 正時は砂地へ降りる(近く・低く)
+    const k = hourW;
+    outPos.set(nx * D * (0.42 + 0.2 * k), ny * D * (0.42 + 0.2 * k), (1.55 - 0.45 * k) * wd);
+    outLook.set(nx * D * (0.86 + 0.08 * k), ny * D * (0.86 + 0.08 * k), (0.22 - 0.08 * k) * wd);
   }
 }
 // 2本指で回す・ピンチで寄る(ふだんも潜っている間も)。離して8秒たつと、ゆっくり自動の眺めに戻る。触っている間と戻るまでは、巡回を止めて今の角度で見せる
@@ -1265,11 +1290,15 @@ function updateCamera(time, dt) {
     const wd = river.width * hh;
     let sA, sB, mix;
     const shotN = shotNDive;
+    const ck = clockF();
+    hourW = sand && isHourMin(ck.m) ? smooth01(ck.sf / 5) * (1 - smooth01((ck.sf - 52) / 8)) : 0;
     if (SHOT_FIX >= 0) { sA = sB = SHOT_FIX % shotN; mix = 0; }
     else {
-      const per = SHOT_HOLD + SHOT_MOVE, k = Math.floor(T / per), f = T - k * per;
-      sA = k % shotN; sB = (k + 1) % shotN; mix = smooth01((f - SHOT_HOLD) / SHOT_MOVE);
-      if (f >= SHOT_HOLD && f - dt < SHOT_HOLD) note(SHOT_NAME[sB]);
+      // 時計で: 今の分の角度 → 53秒から次の分の角度へ
+      const sandOk = shotN > 5, nm = FAST ? ck.m + 1 : (ck.m + 1) % 60;
+      sA = shotForMinute(ck.m, sandOk); sB = shotForMinute(nm, sandOk);
+      mix = smooth01((ck.sf - SHOT_SWITCH) / (60 - SHOT_SWITCH));
+      if (sB !== sA && ck.abs !== shotNoteMin && ck.sf >= SHOT_SWITCH) { shotNoteMin = ck.abs; note(isHourMin(nm) && sandOk ? (FAST ? 'SAND' : (((ck.h ?? 0) + 1) % 24) + ':00  SAND') : SHOT_NAME[sB]); }
     }
     shotOffsets(sA, uc, T, wd, _so[0], _so[1]);
     if (mix > 0) { shotOffsets(sB, uc, T, wd, _so[2], _so[3]); _so[0].lerp(_so[2], mix); _so[1].lerp(_so[3], mix); }
@@ -1282,6 +1311,7 @@ function updateCamera(time, dt) {
     // 帯が縦に走る所では砂地が壁のようになるので出さない
     riverAt(uc, RA);
     sandTo = Math.min(1, wS(SAND_SHOT) + wS(2)) * smooth01((Math.abs(RA.n[1]) - 0.25) / 0.3);
+    if (sand && SHOT_FIX < 0 && isHourMin(ck.m)) sandTo = 1;   // 正時の1分間は、帯の向きにかかわらず砂地を出す
     riverAt(uc, RA);
     _cp.set(RA.p[0], RA.p[1], RA.p[2]).add(_so[0]);
     _cl.set(RA.p[0], RA.p[1], RA.p[2]).add(_so[1]);
@@ -1864,6 +1894,15 @@ function updateSide(dt) {
   sand.material.opacity = Math.min(1, sandW * 1.15);
   sandPlane.setFromNormalAndCoplanarPoint(UP, C);
   const show = smooth01(sandW * 2.2);   // 砂地が出てくるのに合わせて、脇役も出てくる
+  // 時計: 毎分0秒(帯の光の波と同じ瞬間)にチンアナゴが一斉に引っこみ、ゆっくり顔を出す。正時は脇役が全員そろって動く
+  const ck = clockF();
+  if (ck.abs !== sandMin) {
+    const first = sandMin < 0; sandMin = ck.abs;
+    if (!first && ck.sf < 2) for (const f of sideFish) if (f.sp.kind === 'garden') { f.riseTo = 0; f.wait = rand(1.8, 2.6); f.slow = true; }
+  }
+  const pT = isHourMin(ck.m) ? smooth01((ck.sf - 4) / 4) * (1 - smooth01((ck.sf - 50) / 6)) : 0;
+  paradeW += (pT - paradeW) * (1 - Math.exp(-dt * 2));
+  const pw = paradeW;
   for (const sp of sideSp) sp.n_ = 0;
   for (const f of sideFish) {
     const sp = f.sp, L = sp.L, s = (L / sp.len) * (sp.kind === 'garden' ? 1 : Math.max(show, 0.001));
@@ -1876,11 +1915,14 @@ function updateSide(dt) {
         if (f.riseTo > 0.5 && Math.random() < 0.35) { f.riseTo = rand(0, 0.2); f.wait = rand(1.5, 4); }
         else { f.riseTo = rand(0.75, 1); f.wait = rand(4, 12); }
       }
-      const rt = focused ? 1 : f.riseTo;
-      f.rise += (rt - f.rise) * (1 - Math.exp(-dt * (rt < f.rise ? 5 : 1.0)));
+      const rt = focused || (pw > 0.3 && !f.slow) ? 1 : f.riseTo;
+      if (f.slow && f.rise > 0.7) f.slow = false;
+      f.rise += (rt - f.rise) * (1 - Math.exp(-dt * (rt < f.rise ? 5 : f.slow ? 0.45 : 1.0)));
       const out = L * (0.04 + 0.54 * f.rise) * smooth01(sandW * 1.6);
       const t = simT;
-      const sx = 0.13 * Math.sin(t * 0.8 + f.ph), sz = 0.11 * Math.sin(t * 0.63 + f.ph * 1.7);
+      // 正時は全員そろって、流れの向きに波のようにゆれる
+      const ph = f.ph * (1 - pw) - f.x * 4 * pw;
+      const sx = (0.13 + 0.09 * pw) * Math.sin(t * 0.8 + ph), sz = 0.11 * (1 - pw) * Math.sin(t * 0.63 + f.ph * 1.7);
       const ca = Math.cos(f.face), sa = Math.sin(f.face);
       // 体の向き(ローカル): 上 + 流れの来る方へ少し傾く + ゆれ
       fx = ca * Math.sin(f.tilt) + sx; fy = 1; fz = sa * Math.sin(f.tilt) + sz;
@@ -1908,15 +1950,24 @@ function updateSide(dt) {
           amp = 0.15 + 0.75 * e; cycK = 0.3 + 0.9 * e;
           if (q >= 1) { f.hopT = -1; f.hopWait = rand(10, 25); }
         } else { amp = 0.12; cycK = 0.25; }
+        if (pw > 0.02) {
+          // 正時: 砂から少し浮いて、輪に沿って泳ぐ
+          const r = Math.hypot(f.x, f.z);
+          const want = Math.atan2(f.z, f.x) + Math.PI / 2 + Math.max(-0.6, Math.min(0.6, (r - 0.55) * 3));
+          let dh = want - f.h; dh -= 6.2832 * Math.round(dh / 6.2832); f.h += dh * Math.min(1, dt * 1.5 * pw);
+          f.x += Math.cos(f.h) * 0.12 * pw * dt / R; f.z += Math.sin(f.h) * 0.12 * pw * dt / R;
+          lift = Math.max(lift, 0.07 * pw); amp = Math.max(amp, 0.8 * pw); cycK = Math.max(cycK, 1.0 * pw);
+        }
         f.y = sp.thick * s * 0.5 + 0.004 + lift;
       } else {
         // アカエイ: 砂の少し上を、ゆっくり輪を描いてすべる
-        const r0 = 0.62;
-        f.ang += f.dir * 0.075 / (r0 * R) * dt;
+        // 正時は大きな輪を、速めに
+        const r0 = 0.62 + 0.25 * pw;
+        f.ang += f.dir * 0.075 * (1 + 1.5 * pw) / (r0 * R) * dt;
         f.x = Math.cos(f.ang) * r0 + 0.08 * Math.sin(simT * 0.21 + f.ph); f.z = Math.sin(f.ang) * r0;
         f.h = f.ang + f.dir * Math.PI / 2;
         f.y = 0.07 + 0.025 * Math.sin(simT * 0.4 + f.ph);
-        amp = 0.45; cycK = 0.7;
+        amp = 0.45 + 0.3 * pw; cycK = 0.7 + 0.6 * pw;
       }
       fx = Math.cos(f.h); fy = 0; fz = Math.sin(f.h);
       // 平たい体: 模型の +Z(目のある側)を上に
@@ -1925,7 +1976,9 @@ function updateSide(dt) {
     } else if (sp.kind === 'horse') {
       // タツノオトシゴ: 立ったまま、ゆっくり上下に漂い、向きを少しずつ変える
       f.h += 0.12 * Math.sin(simT * 0.13 + f.ph) * dt;
-      f.y = f.y0 + 0.025 * Math.sin(simT * 0.8 + f.ph);
+      if (pw > 0.02) { let dh = Math.atan2(f.z, f.x) + Math.PI / 2 - f.h; dh -= 6.2832 * Math.round(dh / 6.2832); f.h += dh * Math.min(1, dt * pw); }
+      // 正時は少し上がって、大きめに上下する
+      f.y = f.y0 + 0.12 * pw + 0.025 * (1 + pw) * Math.sin(simT * 0.8 + f.ph);
       fx = Math.cos(f.h); fy = 0; fz = Math.sin(f.h);
       bx = 0.06 * Math.sin(simT * 0.6 + f.ph); by = 1; bz = 0.06 * Math.cos(simT * 0.5 + f.ph);
       const dd = bx * fx + bz * fz; bx -= fx * dd; bz -= fz * dd; const bl = Math.hypot(bx, by, bz); bx /= bl; by /= bl; bz /= bl;
@@ -1934,8 +1987,12 @@ function updateSide(dt) {
     } else {
       // ウナギ・マアナゴ・ウツボ(くねって泳ぎ回る)/ハリセンボン・ディスカス(上の方をゆっくり漂う)
       const snake = sp.kind === 'snake';
-      const sp_ = snake ? 0.1 : 0.035, tr = snake ? 0.8 : 0.3, rmax = snake ? 0.95 : 0.6;
-      if (Math.hypot(f.tx - f.x, f.tz - f.z) < 0.12) {
+      const sp_ = (snake ? 0.1 : 0.035) * (1 + 0.8 * pw), tr = snake ? 0.8 : 0.3, rmax = snake ? 0.95 : 0.6;
+      if (pw > 0.05) {
+        // 正時: 砂地のまわりを、みんな同じ向きに回る(ウツボたちは砂の近く、ハリセンボンたちは上の方)
+        const a = Math.atan2(f.z, f.x) + 0.6, r = snake ? 0.7 : 0.45;
+        f.tx = Math.cos(a) * r; f.tz = Math.sin(a) * r; f.ty = snake ? 0.3 : 0.62;
+      } else if (Math.hypot(f.tx - f.x, f.tz - f.z) < 0.12) {
         const a = rand(0, 6.28), r = rand(snake ? 0.35 : 0, rmax); f.tx = Math.cos(a) * r; f.tz = Math.sin(a) * r;
         f.ty = snake ? rand(0.28, 0.42) : rand(0.55, 0.8);
       }
