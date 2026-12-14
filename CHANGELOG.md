@@ -1,3 +1,4 @@
+- 2026-12-14 ムーちゃん: 点検(lint_agent_rules.py)のD4(index.htmlの作品追加以外の変更)を、CHANGELOG追記行に「おっちゃん依頼」「おっちゃん承認」「オーナー依頼」「オーナー承認」の明記があれば通すようにした(おっちゃん依頼。承認済み変更でもPR pushとマージのたびに失敗メールが来ていたため)。明記が無ければ従来どおり失敗する。確認: 仮リポジトリで承認明記あり=通過・なし=D4失敗を実測(tools/lint_agent_rules.py, CHANGELOG.md)
 - 2026-12-14 ムーちゃん: オーナー除外の切替は下部ボタンではなく、ヘッダーの「ART PLAYGROUND」の文字そのものを大きく・押しやすくして長押し切替に戻した(おっちゃん「違くてART playの文字だよ」)。文字を11px→15px太字、上部にsafe-areaぶんの余白、押し判定44px。除外中は文字の右に「除外中」バッジを表示。下部のVIEW COUNT節は撤去(index.html, CHANGELOG.md)
 - 2026-12-14 ムーちゃん: オーナー除外の切替を、隠し長押しからページ下部の見えるボタンに変更(おっちゃん「どうせならちゃんと見えるように直してよ」)。SUPPORTの下に「VIEW COUNT」節を追加し、「閲覧数を数える：ON/OFF（除外中）」ボタンで ap_owner Cookie を付け外し、状態がその場で分かる。長押しスクリプトは撤去(index.html, CHANGELOG.md)
 - 2026-12-14 ムーちゃん: オーナー除外の長押し切替の当たり判定を、ヘッダーの小さい文字(eyebrow)からヘッダー全体(見出し含む)に広げた。実機で「そもそもが押せない」(文字が画面最上部で押しにくい)との指摘を受けて修正(index.html, CHANGELOG.md)
@@ -954,4 +955,5 @@
 - 2026-09-17 しゅん: TAR CEILINGを採用・CURRENTに決定
 - 2026-09-17 クロード: HOLO COMPASS・SEVEN SLICEを採用・art-v66/v67として昇格、ギャラリーLOG先頭とPublished worksに追加(art-v66-holo-compass.html, art-v67-seven-slice.html, index.html)
 - 2026-09-17 しゅん: HOLO COMPASS(prototypes/holo-thaw.html)とSEVEN SLICE(prototypes/seven-slice.html)を採用決定
+
 
