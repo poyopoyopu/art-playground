@@ -15,6 +15,10 @@
        色は時間帯で変わる(深夜=青・氷・緑 / 夜明け=薔薇・橙 / 朝=琥珀・氷 / 昼=氷・青 / 午後=琥珀・橙 / 夕暮れ=橙・薔薇 / 夜=青・氷・緑)
        古い光はほんの少しずつ薄れる(一日でおよそ5分の1。今に近いほど濃い)。重なっても白く濁らないよう、焼き付きはやわらかく頭打ちにし、色が灰色に寄らないようにする
        フィルムは画面の3分の1の細かさで持つ(にじみなので粗くてよい)。✦で今日の光を0時から早回しで焼き直す
+     ・鮮やかに・動きを見えるように(2026-12-14 おっちゃん「色を鮮やかにして」「一日で完成ってことだよね？変化が遅すぎるな」):
+       焼き付く色は文字盤の中心からの距離で決める(内側から 青→白→ピンク→橙→緑)。毎分の色がばらばらに重なると灰色に濁るので、場所ごとにそろえて虹の輪にする
+       毎分0秒にシャッターが開き、今の光は強く光りながら短く生まれて、1分かけて両側へ伸びていく(はじめの十数秒で目に見えて伸びる)。分の終わりに粒へほどけて輪に焼き付く
+       焼き付いた輪も止まらない: 色が輪に沿ってゆっくり流れ、光の濃いところが輪を回り(約18秒)、全体がゆっくり呼吸する
      ・形の作り方(2026-12-13 おっちゃん「形をオリジナルに」で、参考をなぞった6つの形をやめた): 1970年からの通算の分を種にして、
        弧の本数(1〜3)・曲がり方・縦横比・傾き・光の当たる場所・にじみ幅・虹の縁の色・星の数(0〜2)と位置を決める(compose)。
        美しく収まる決まり: 1本目は画面の中の1点を必ず通りそこがいちばん明るい / 光は全周にせず弧の一部だけ / 2本目以降は外側のこだま・近くを横切る弧・うしろの淡いもや / 星は画面のまん中に置かない
@@ -72,6 +76,8 @@ uniform sampler2D uAcc; // 今日0時から焼き付いた光(多重露光のフ
 uniform float uAccK;    // フィルムに保存するときの倍率
 uniform float uFilm;    // フィルムの濃さ(0時の巻き戻しで0へ)
 uniform float uBurn;    // 1分ぶんの焼き付きの強さ
+uniform float uGrowA,uGrowB;  // 今の光がどこまで描かれたか(毎分0秒に短く生まれ、1分かけて伸びる)
+uniform float uOpenA,uOpenB;  // シャッターが開いた瞬間の強い光
 out vec4 o;
 const float PI=3.14159265,TAU=6.2831853;
 float hueShift=0.;
@@ -88,7 +94,7 @@ float bump(float x,float c,float w){float d=(x-c)/w;return max(0.,1.-d*d);}
 vec3 spec(float x){
   x=clamp(x+hueShift,0.,1.);
   vec3 c=vec3(bump(x,.08,.34)+.45*bump(x,.98,.16),.78*bump(x,.43,.27)+.30*bump(x,.22,.14),bump(x,.78,.27));
-  return mix(c,vec3(1.,.97,.95)*dot(c,vec3(.4)),.24)*1.15;
+  return mix(c,vec3(1.,.97,.95)*dot(c,vec3(.4)),.10)*1.2;
 }
 float g2(float d,float w){return exp(-d*d/(w*w));}
 // 楕円までのおおよその距離(内側が負)
@@ -110,6 +116,19 @@ vec3 star(vec2 p,vec2 c,float size,float a,vec3 tint){
   return tint*s*a*(1.+uTick*.10);
 }
 const vec3 WARM=vec3(1.,.9,.78);
+// 焼き付く光の色は、文字盤の中心からの距離で決まる(内側から 青→白→ピンク→橙→緑)。
+// 毎分の色がばらばらに重なると灰色に濁るので、場所ごとに色をそろえて虹の輪にする
+vec3 ringCol(float r){
+  vec3 c=vec3(.12,.26,1.25);
+  c=mix(c,vec3(.40,.68,1.30),smoothstep(.45,.68,r));
+  c=mix(c,vec3(1.10,1.04,1.00),smoothstep(.68,.82,r));
+  c=mix(c,vec3(1.25,.42,.72),smoothstep(.84,.96,r));
+  c=mix(c,vec3(1.40,.42,.08),smoothstep(.96,1.08,r));
+  c=mix(c,vec3(.30,.90,.32),smoothstep(1.10,1.26,r));
+  c=mix(c,vec3(.10,.30,.95),smoothstep(1.3,1.55,r));
+  return c;
+}
+vec3 hueRot(vec3 c,float a){const vec3 k=vec3(.57735);float ca=cos(a);return c*ca+cross(k,c)*sin(a)+k*dot(k,c)*(1.-ca);}
 // 秒針のきらめき
 vec3 glint(vec2 p,vec2 g,float a){vec2 d=p-g;float r2=dot(d,d);
   return vec3(1.,.96,.9)*(exp(-r2/(.0045*.0045))*1.6+exp(-r2/(.02*.02))*.35)*a+star(p,g,.35,.45*a,WARM);}
@@ -130,7 +149,9 @@ vec3 arcLight(vec2 p,int s,int i,out float dd,out float win){
   float t=atan(q.y/r.y,q.x/r.x);
   float sc=a1.y+.10*sin(uT*.031+fi*4.);                  // 光の当たる場所がゆっくり移る
   float dt=mod(t-sc+PI,TAU)-PI;
-  float w=exp(-dt*dt/(a1.z*a1.z));
+  float gr=s==0?uGrowA:uGrowB,op=s==0?uOpenA:uOpenB;
+  float sp=a1.z*gr;
+  float w=exp(-dt*dt/(sp*sp));                         // 光は当たる場所から両側へ、1分かけて描かれていく
   float gw=a1.w,od=max(d,0.),id=max(-d,0.);
   float mist=.7+.6*fbm(q*1.6+vec2(uT*.015,-uT*.011)+fi*3.);   // 光の中の淡いもや(ゆっくり流れる)
   float core=exp(-d*d/(.045*.045*gw*gw))*a4.z;               // 太く柔らかい白い芯
@@ -140,8 +161,8 @@ vec3 arcLight(vec2 p,int s,int i,out float dd,out float win){
   float inner=exp(-id/(.22*gw))*.18;                         // 内側の淡い光
   vec3 c=vec3(1.,.98,.96)*core+mix(a2.rgb,vec3(1.),.35)*band*.9+(a2.rgb*halo*.6+a3.rgb*(wide*.3+inner))*mist;
   float fx=clamp((d+.12*gw)/(.42*gw),0.,1.);
-  c+=spec(a4.x+fx*a4.y)*g2(d-.02*gw,.16*gw)*a3.a;        // 縁に出る虹(内側が橙〜赤、外へ黄・緑・青)
-  c*=w*a2.a*(.85+.2*sin(t*3.-uT*.35+fi*2.))*a4.w;         // 光が弧に沿って流れる
+  c+=spec(a4.x+fx*a4.y)*g2(d-.02*gw,.16*gw)*a3.a*1.5;    // 縁に出る虹(内側が橙〜赤、外へ黄・緑・青)
+  c*=w*a2.a*(.85+.2*sin(t*3.-uT*.35+fi*2.))*a4.w*(1.+op*.8);   // 光が弧に沿って流れる / シャッターが開いた瞬間は強く光る
   dd=d;win=w*a4.w;
   return c;
 }
@@ -223,14 +244,14 @@ void main(){
     // フィルムに焼き付ける: その分の弧を細い光の筋として(まわりにうっすらにじみ)。
     // 焼けるのは、その分のいちばん明るい場所のまわりだけ(日の軌跡を写す写真のように)
     vec3 c=vec3(0);
+    float rr=length(p/vec2(.30,.56));                      // 文字盤の中心からの距離(輪の上で約1)
     for(int i=0;i<3;i++){
       if(float(i)>=uGA[0].y)break;
       float d,w;vec3 L=arcLight(p,0,i,d,w);
       int b=1+i*5;vec4 a2=uGA[b+2],a3=uGA[b+3],a4=uGA[b+4];
       float lw=.009+.005*float(i);
-      vec3 line=mix(a2.rgb,vec3(1.),.15)*exp(-d*d/(lw*lw))
-               +spec(a4.x+clamp((d+.004)/.04,0.,1.)*a4.y)*exp(-pow((d-.016)/.018,2.))*a3.a*.3;
-      c+=line*w*a2.a*a4.w+L*.015;
+      vec3 line=mix(ringCol(rr),a2.rgb,.22)*exp(-d*d/(lw*lw));
+      c+=line*w*a2.a*a4.w+L*.008;
     }
     vec2 e=p-uGA[0].zw;
     o=vec4(c*exp(-dot(e,e)/(.30*.30))*uBurn,1.);
@@ -257,9 +278,13 @@ void main(){
   float hl=0.;vec2 ho=vec2(.028*uRes.y/uRes.x,.028);
   for(int k=0;k<6;k++){float a=float(k)*1.0472+.3;hl+=dot(texture(uAcc,fu+ho*vec2(cos(a),sin(a))).rgb,vec3(.33));}
   hl=hl/6./uAccK;
-  film=max(mix(vec3(dot(film,vec3(.3,.55,.15))),film,1.7),0.);   // 重なっても色が灰色に寄らないように
-  film=(1.-exp(-film*1.4))*.40*uFilm;
-  vec3 halo=vec3(1.,.36,.12)*(1.-exp(-hl*1.2))*.16*uFilm;
+  // 焼き付いた輪は止まらない: 色がゆっくり輪に沿って流れ、光の濃いところが輪を回り、全体がゆっくり呼吸する
+  vec2 fq=p/vec2(.30,.56);float fa=atan(fq.y,fq.x);
+  film=max(hueRot(film,.45*sin(fa-uT*.12)),0.);
+  film=max(mix(vec3(dot(film,vec3(.3,.55,.15))),film,1.5),0.);   // 重なっても色が灰色に寄らないように
+  float flow=1.+.30*sin(fa*2.-uT*.35)+.10*sin(uT*.5);
+  film=(1.-exp(-film*1.4))*.50*uFilm*flow;
+  vec3 halo=vec3(1.,.32,.10)*(1.-exp(-hl*1.2))*.20*uFilm*flow;
   col+=film+halo;dens+=dot(film,vec3(.33))*.8;
   // 星の閃き(毎分0秒)
   col*=1.+uFlare*.25;
@@ -345,7 +370,7 @@ function sh(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.co
   if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)){console.error(gl.getShaderInfoLog(s));errEl.textContent='描画の準備に失敗しました';errEl.style.display='block';throw new Error('shader')}return s}
 const prog=gl.createProgram();gl.attachShader(prog,sh(gl.VERTEX_SHADER,VS));gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS));gl.linkProgram(prog);gl.useProgram(prog);
 gl.bindVertexArray(gl.createVertexArray());
-const U={};['uRes','uT','uGA','uGB','uMix','uSec','uFlare','uLeak','uFrame','uPx','uZA','uZB','uTick','uComet','uGhost','uPass','uAcc','uAccK','uFilm','uBurn'].forEach(n=>U[n]=gl.getUniformLocation(prog,n));
+const U={};['uRes','uT','uGA','uGB','uMix','uSec','uFlare','uLeak','uFrame','uPx','uZA','uZB','uTick','uComet','uGhost','uPass','uAcc','uAccK','uFilm','uBurn','uGrowA','uGrowB','uOpenA','uOpenB'].forEach(n=>U[n]=gl.getUniformLocation(prog,n));
 
 /* ---- 確認用の指定 ---- */
 const Q=new URLSearchParams(location.search);
@@ -450,6 +475,8 @@ function showHint(h,ms){hint.innerHTML=h;hint.classList.remove('off');clearTimeo
 const now=()=>performance.now()/1000;
 // 寄り: その形が出てからの秒数で、1分かけて少しずつ近づく
 const zoomOf=age=>1-.05*Math.min(1,age/67);
+// 毎分0秒にシャッターが開き、今の光は短く生まれて1分かけて伸びていく(はじめの十数秒で目に見えて伸びる)
+const growOf=a=>.12+.88*(1-Math.exp(-a/15)),openOf=a=>Math.exp(-a/3.5);
 
 /* ---- フィルム: 今日0時から今までの光を1枚に重ねて焼く(多重露光) ----
    1分が終わるたびに、その分の光の芯だけを足す。古い光はほんの少しずつ薄れる(一日でおよそ半分)。
@@ -488,7 +515,7 @@ function burn(day,from,to){
   gl.bindFramebuffer(gl.FRAMEBUFFER,acc.fb);gl.viewport(0,0,acc.w,acc.h);
   gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.CONSTANT_COLOR);gl.blendColor(DECAY,DECAY,DECAY,1);
   gl.uniform1i(U.uPass,1);gl.uniform2f(U.uRes,acc.w,acc.h);gl.uniform1f(U.uMix,0);gl.uniform1f(U.uZA,1);
-  gl.uniform1f(U.uBurn,BURNW*ACCK);gl.uniform1f(U.uPx,2/Math.min(acc.h,acc.w*2));
+  gl.uniform1f(U.uBurn,BURNW*ACCK);gl.uniform1f(U.uGrowA,1);gl.uniform1f(U.uOpenA,0);gl.uniform1f(U.uPx,2/Math.min(acc.h,acc.w*2));
   for(let m=from;m<to;m++){
     gl.uniform1f(U.uT,1000+((day+m)%997)*3.1);
     gl.uniform4fv(U.uGA,plan(day+m,m));
@@ -556,6 +583,9 @@ function frame(){
   let zA=zoomOf(cs.inSlot),zB=zA;
   if(mix>0){zA=zoomOf(cs.inSlot+60);zB=zoomOf(cs.inSlot);}
   gl.uniform1f(U.uZA,zA);gl.uniform1f(U.uZB,zB);
+  const age=FAST?cs.inSlot*5:(FSEC>=0?FSEC:cs.inSlot);
+  if(mix>0){gl.uniform1f(U.uGrowA,1);gl.uniform1f(U.uOpenA,0);gl.uniform1f(U.uGrowB,growOf(age));gl.uniform1f(U.uOpenB,openOf(age));}
+  else{gl.uniform1f(U.uGrowA,growOf(age));gl.uniform1f(U.uOpenA,openOf(age));gl.uniform1f(U.uGrowB,1);gl.uniform1f(U.uOpenB,0);}
   // 毎秒の脈
   const fs=cs.sec%1;gl.uniform1f(U.uTick,FSEC>=0?0:Math.exp(-fs*3.5)*(1-Math.exp(-fs*14)));
   // 5分ごとの流れ星 / 15分ごとの虹の輪
