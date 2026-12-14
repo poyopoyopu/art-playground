@@ -1,3 +1,6 @@
+- 2026-12-14 ムーちゃん: オーナー除外の切替は下部ボタンではなく、ヘッダーの「ART PLAYGROUND」の文字そのものを大きく・押しやすくして長押し切替に戻した(おっちゃん「違くてART playの文字だよ」)。文字を11px→15px太字、上部にsafe-areaぶんの余白、押し判定44px。除外中は文字の右に「除外中」バッジを表示。下部のVIEW COUNT節は撤去(index.html, CHANGELOG.md)
+- 2026-12-14 ムーちゃん: オーナー除外の切替を、隠し長押しからページ下部の見えるボタンに変更(おっちゃん「どうせならちゃんと見えるように直してよ」)。SUPPORTの下に「VIEW COUNT」節を追加し、「閲覧数を数える：ON/OFF（除外中）」ボタンで ap_owner Cookie を付け外し、状態がその場で分かる。長押しスクリプトは撤去(index.html, CHANGELOG.md)
+- 2026-12-14 ムーちゃん: オーナー除外の長押し切替の当たり判定を、ヘッダーの小さい文字(eyebrow)からヘッダー全体(見出し含む)に広げた。実機で「そもそもが押せない」(文字が画面最上部で押しにくい)との指摘を受けて修正(index.html, CHANGELOG.md)
 - 2026-12-14 ムーちゃん: オーナー除外の切替をギャラリーに仕込んだ(おっちゃん依頼)。ヘッダーの「ART PLAYGROUND」を0.8秒長押しで、そのブラウザの閲覧を集計から除外/復帰する(ap_owner Cookieの付け外し+トースト表示)。ホーム画面アプリはSafariとCookieが別管理で、?ap_owner=1リンクではアプリ側を除外できないため。index.html末尾にスクリプトを1つ追加しただけで、既存の表示・動作は無変更。確認: 追加JSはnode --check OK。**未確認**: iPhone実機(ホーム画面アプリ)での長押しとトーストの見え方(index.html, CHANGELOG.md)
 - 2026-12-14 クロちゃん: 点検(lint-agent-rules)が全ブランチ・mainで毎回失敗していたのを直した。原因はムーちゃんのオーナー除外(worker.js)で凍結ハッシュ tools/locked.sha256 が古いままだったこと。おっちゃんの依頼による変更なのでハッシュを今のworker.jsに更新。あわせて点検はPRとmainへのpushだけで動くようにし、作業ブランチへのpushでは走らせない(失敗メールの重複を防ぐ)。
 - 2026-12-14 クロちゃん: 試作HALATIONの一日の露光を鮮やかにして、見ている間の動きを足した(おっちゃん「色を鮮やかにして」「変化が遅すぎるな」)。焼き付く色を文字盤の中心からの距離で 青→白→ピンク→橙→緑 にそろえて虹の輪に(灰色に濁らない)、今の光の虹の縁も強く。毎分0秒にシャッターが開いたように強く光って短く生まれ、1分かけて伸びてから輪に焼き付く。焼き付いた輪は色が輪に沿って流れ、光の濃いところが輪を回り、ゆっくり呼吸する(prototypes/halation.html)
@@ -951,3 +954,4 @@
 - 2026-09-17 しゅん: TAR CEILINGを採用・CURRENTに決定
 - 2026-09-17 クロード: HOLO COMPASS・SEVEN SLICEを採用・art-v66/v67として昇格、ギャラリーLOG先頭とPublished worksに追加(art-v66-holo-compass.html, art-v67-seven-slice.html, index.html)
 - 2026-09-17 しゅん: HOLO COMPASS(prototypes/holo-thaw.html)とSEVEN SLICE(prototypes/seven-slice.html)を採用決定
+
