@@ -4,10 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#05060a">
-<title>HALATION — フィルムに焼けた光が、1分ごとに粒へほどけて焼き直される</title>
+<title>HALATION — 一日の光が1枚のフィルムに焼き付いていく時計</title>
 <!-- HALATION — クロちゃん(Claude)作。2026-12-13 おっちゃん「これを参考にして美しく作品を頼む。この質感が好きなのよ」
      (参考=黒地に強いフィルムの粒子、ぼかした虹の光の帯、鋭い四方の星。参考画像そのものは使っていない。全部シェーダーで描く)
-     法則: 画面にあるのは、フィルムに焼き付いた光の弧だけ。弧の形は毎分その場で生まれ、同じ形は二度と出ない。変わるときは粒にほどけてから焼き直される。
+     法則: 1枚のフィルムに、その日の光が1分ずつ焼き付いていく(一日の多重露光)。いま光っている弧は「今の1分」で、毎分0秒に粒へほどけてフィルムに焼き付き、次の形が生まれる。
+       深夜0時にフィルムは6秒かけて消え、巻き戻って白紙から始まる。ページを開いた時は、その日0時から今までの分を一気に現像して見せる
+     ・一日の露光(2026-12-14 おっちゃん「ただのスクリーンセーバー」→ 案1「一日の露光」を「オススメで」):
+       いちばん明るい場所は24時間で画面を1周する(0時=上、6時=右、12時=下、18時=左)。焼き付くのはその場所のまわりの細い光の筋とうっすらしたにじみだけ
+       (日の軌跡を写す写真のように)。だから0時から今までの光の輪ができ、輪の切れ目が今。朝は輪が少しで、夜は輪がほぼ閉じる
+       色は時間帯で変わる(深夜=青・氷・緑 / 夜明け=薔薇・橙 / 朝=琥珀・氷 / 昼=氷・青 / 午後=琥珀・橙 / 夕暮れ=橙・薔薇 / 夜=青・氷・緑)
+       古い光はほんの少しずつ薄れる(一日でおよそ5分の1。今に近いほど濃い)。重なっても白く濁らないよう、焼き付きはやわらかく頭打ちにし、色が灰色に寄らないようにする
+       フィルムは画面の3分の1の細かさで持つ(にじみなので粗くてよい)。✦で今日の光を0時から早回しで焼き直す
      ・形の作り方(2026-12-13 おっちゃん「形をオリジナルに」で、参考をなぞった6つの形をやめた): 1970年からの通算の分を種にして、
        弧の本数(1〜3)・曲がり方・縦横比・傾き・光の当たる場所・にじみ幅・虹の縁の色・星の数(0〜2)と位置を決める(compose)。
        美しく収まる決まり: 1本目は画面の中の1点を必ず通りそこがいちばん明るい / 光は全周にせず弧の一部だけ / 2本目以降は外側のこだま・近くを横切る弧・うしろの淡いもや / 星は画面のまん中に置かない
@@ -22,8 +29,8 @@
      ・動きは大きく遅く: 光が約20秒でゆっくり息をする、弧がゆっくり回り光の当たる場所が移る(コマごとのチカチカは無し)
      ・フィルムの質感: 止まった粒子(8秒かけて模様がゆっくり溶け替わる。チカチカさせない)、色の粒のしぶき、ときどき写る細い毛くず、わずかな揺れとちらつき、周辺減光
      ・触らなくていい(2026-12-13 おっちゃん「傾きとかいらない、自動で変化していくように、時計としての小さいアクションも」)。✦で次の形へ
-     確認用: ?s=数字 で形の種を固定 / ?fast=1 で12秒ごとに入れ替わる / ?sec=0〜59 で秒(きらめきの位置)を固定 / ?leak=1 で光もれを出したまま / ?comet=0〜1・?ghost=0〜1 で流れ星・虹の輪を固定
-     WebGL2・シェーダー1枚・音なし。重さは普通(画面全体を1枚のシェーダーで描くだけ。弧は最大3本、入れ替わりの数秒だけ2つの形を描く) -->
+     確認用: ?at=18:30 でその時刻として見る / ?s=数字 で今の形の種を固定 / ?fast=1 で12秒ごとに15分進む(約19分で一日) / ?sec=0〜59 で秒(きらめきの位置)を固定 / ?leak=1 で光もれを出したまま / ?comet=0〜1・?ghost=0〜1 で流れ星・虹の輪を固定
+     WebGL2・シェーダー1枚・音なし。重さは普通(画面全体を1枚のシェーダーで描く+1分に1回、小さいフィルムに焼き足す。開いた直後の現像だけ1〜2秒少し重い) -->
 <script src="../ap-kit.js"></script>
 <style>
 html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#05060a}
@@ -60,6 +67,11 @@ uniform float uTick;    // 毎秒の脈
 uniform vec3 uComet;    // 流れ星 x=進み(負なら無し) yz=向きの種
 uniform float uGhost;   // 15分ごとの虹の輪(負なら無し)
 uniform float uPx;      // 1画素が座標でいくつか
+uniform int uPass;      // 1=今の1分の光をフィルムに焼き付ける 0=画面に出す
+uniform sampler2D uAcc; // 今日0時から焼き付いた光(多重露光のフィルム)
+uniform float uAccK;    // フィルムに保存するときの倍率
+uniform float uFilm;    // フィルムの濃さ(0時の巻き戻しで0へ)
+uniform float uBurn;    // 1分ぶんの焼き付きの強さ
 out vec4 o;
 const float PI=3.14159265,TAU=6.2831853;
 float hueShift=0.;
@@ -142,9 +154,9 @@ vec2 arcPoint(int s,float dtOff,float lift){
 }
 vec3 gen(vec2 p,int s,out float dens){
   vec4 g0=G(s,0);
-  vec3 col=vec3(.010,.015,.040);                                       // 暗いところは深い紺
-  col+=G(s,4).rgb*exp(-length(p-g0.zw)/.8)*.08;
-  col+=G(s,3).rgb*exp(-length(p+g0.zw*.8-vec2(.0,.1))/1.3)*.05;     // 遠くの淡い光の層
+  vec3 col=vec3(.005,.007,.022);                                       // 暗いところは深い黒
+  col+=G(s,4).rgb*exp(-length(p-g0.zw)/.8)*.05;
+  col+=G(s,3).rgb*exp(-length(p+g0.zw*.8-vec2(.0,.1))/1.3)*.025;    // 遠くの淡い光の層
   dens=.05;
   for(int i=0;i<3;i++){
     if(float(i)>=g0.y)break;
@@ -197,7 +209,7 @@ vec3 grade(vec3 c,int i){
   c=mix(vec3(l),c,.97);                                  // 虹はほぼそのまま
   vec3 tone=mix(mix(D,S,smoothstep(0.,.28,l)),mix(L,vec3(1.,.98,.96),smoothstep(.75,1.,l)),smoothstep(.22,.7,l));
   c=mix(c,tone*(.55+.45*l/max(dot(tone,vec3(.3,.55,.15)),.02)),.12*(1.-.7*smoothstep(.1,.5,ch)));
-  vec3 Dn=mix(D,vec3(.022,.032,.080),.55);               // 黒は色見本の黒と深い紺の間まで持ち上げる(真っ黒にしない)
+  vec3 Dn=mix(D,vec3(.008,.011,.030),.74);               // 黒は深い黒(わずかに紺)。焼き付きが重なっても白く濁らせない
   return Dn+c*(1.-Dn);
 }
 
@@ -207,6 +219,23 @@ void main(){
   // わずかなフィルムの揺れ(コマごとに跳ねさせず、ゆっくり漂う)
   vec2 weave=vec2(sin(uT*.23),cos(uT*.19))*.0004;
   vec2 p=(fc-.5*uRes)/sc*2.+weave;
+  if(uPass==1){
+    // フィルムに焼き付ける: その分の弧を細い光の筋として(まわりにうっすらにじみ)。
+    // 焼けるのは、その分のいちばん明るい場所のまわりだけ(日の軌跡を写す写真のように)
+    vec3 c=vec3(0);
+    for(int i=0;i<3;i++){
+      if(float(i)>=uGA[0].y)break;
+      float d,w;vec3 L=arcLight(p,0,i,d,w);
+      int b=1+i*5;vec4 a2=uGA[b+2],a3=uGA[b+3],a4=uGA[b+4];
+      float lw=.009+.005*float(i);
+      vec3 line=mix(a2.rgb,vec3(1.),.15)*exp(-d*d/(lw*lw))
+               +spec(a4.x+clamp((d+.004)/.04,0.,1.)*a4.y)*exp(-pow((d-.016)/.018,2.))*a3.a*.3;
+      c+=line*w*a2.a*a4.w+L*.015;
+    }
+    vec2 e=p-uGA[0].zw;
+    o=vec4(c*exp(-dot(e,e)/(.30*.30))*uBurn,1.);
+    return;
+  }
   hueShift=.055*sin(uT*.021)+.03*sin(uT*.0087+1.3);
   float dA,dB;
   vec3 cA=gen(p*uZA,0,dA);
@@ -221,6 +250,17 @@ void main(){
     float burn=sin(PI*uMix);
     col+=(cA+cB)*.25*burn*(1.-abs(k*2.-1.));
   }
+  // 今日0時から焼き付いた光(一日の多重露光)。やわらかく頭打ちにして、重なっても白くならない
+  vec2 fu=fc/uRes;
+  vec3 film=texture(uAcc,fu).rgb/uAccK;
+  // ハレーション: 焼き付いた光のまわりに、フィルムの裏で跳ね返った橙〜赤のにじみ
+  float hl=0.;vec2 ho=vec2(.028*uRes.y/uRes.x,.028);
+  for(int k=0;k<6;k++){float a=float(k)*1.0472+.3;hl+=dot(texture(uAcc,fu+ho*vec2(cos(a),sin(a))).rgb,vec3(.33));}
+  hl=hl/6./uAccK;
+  film=max(mix(vec3(dot(film,vec3(.3,.55,.15))),film,1.7),0.);   // 重なっても色が灰色に寄らないように
+  film=(1.-exp(-film*1.4))*.40*uFilm;
+  vec3 halo=vec3(1.,.36,.12)*(1.-exp(-hl*1.2))*.16*uFilm;
+  col+=film+halo;dens+=dot(film,vec3(.33))*.8;
   // 星の閃き(毎分0秒)
   col*=1.+uFlare*.25;
   // 色のしぶき(光の濃い所にだけ、ごく少し。参考に星空は無いので散らさない)
@@ -305,7 +345,7 @@ function sh(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.co
   if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)){console.error(gl.getShaderInfoLog(s));errEl.textContent='描画の準備に失敗しました';errEl.style.display='block';throw new Error('shader')}return s}
 const prog=gl.createProgram();gl.attachShader(prog,sh(gl.VERTEX_SHADER,VS));gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS));gl.linkProgram(prog);gl.useProgram(prog);
 gl.bindVertexArray(gl.createVertexArray());
-const U={};['uRes','uT','uGA','uGB','uMix','uSec','uFlare','uLeak','uFrame','uPx','uZA','uZB','uTick','uComet','uGhost'].forEach(n=>U[n]=gl.getUniformLocation(prog,n));
+const U={};['uRes','uT','uGA','uGB','uMix','uSec','uFlare','uLeak','uFrame','uPx','uZA','uZB','uTick','uComet','uGhost','uPass','uAcc','uAccK','uFilm','uBurn'].forEach(n=>U[n]=gl.getUniformLocation(prog,n));
 
 /* ---- 確認用の指定 ---- */
 const Q=new URLSearchParams(location.search);
@@ -317,38 +357,54 @@ const FCOMET=Q.has('comet')?+Q.get('comet'):-1,FGHOST=Q.has('ghost')?+Q.get('gho
 
 /*GEN-BEGIN*/
 /* ---- 光の設計図をその場で作る ----
-   種(seed)=1970年からの通算の分。同じ分なら誰が見ても同じ形、次の分には二度と同じ形は出ない。
-   決まりごと(美しく収まる範囲): 弧は1〜3本。1本目は画面の中のどこか1点を必ず通り、そこがいちばん明るい。
+   種(seed)=その分の通し番号。同じ分なら誰が見ても同じ形、次の分には二度と同じ形は出ない。mod=その日の0時からの分(0〜1439)
+   一日の文字盤: いちばん明るい場所は、24時間で画面を1周する(0時=上、6時=右、12時=下、18時=左)。
+   弧はその場所で文字盤に沿うように曲がる(たまに逆に反る)。だから一日分が焼き付くと、0時から今までの光の輪ができる。
+   色は時間帯で変わる: 深夜=青・氷・緑 / 夜明け=薔薇・橙・琥珀 / 朝=琥珀・氷 / 昼=氷・青 / 午後=琥珀・橙 / 夕暮れ=橙・薔薇 / 夜=青・氷・緑
    2本目以降は1本目の外側に重なる「こだま」か、近くを横切る別の弧。光は全周ではなく弧の一部だけ(輪にしない)。
-   星は0〜2つ、光の近くか空いた所に。画面のまん中には置かない。色は色見本の6つの雰囲気から、雰囲気に合う光の色を選ぶ */
-function compose(seed){
+   星は0〜2つ、光の近くか空いた所に。画面のまん中には置かない */
+function compose(seed,mod){
   let st=(seed*2654435761+1013904223)>>>0;
   const r=()=>{st=(st+0x6D2B79F5)>>>0;let t=st;t=Math.imul(t^(t>>>15),1|t);t=(t+Math.imul(t^(t>>>7),61|t))^t;return((t^(t>>>14))>>>0)/4294967296};
   for(let i=0;i<4;i++)r();
   const R=(a,b)=>a+(b-a)*r(),pick=a=>a[Math.floor(r()*a.length)],TAU=Math.PI*2;
   // 光の色 [光の色, 遠いにじみの色]
   const C={cool:[[.32,.52,1.15],[.12,.22,.70]],ice:[[.62,.78,1.20],[.18,.32,.80]],warm:[[1.25,.52,.18],[.60,.16,.08]],
-    rose:[[1.05,.45,.60],[.35,.14,.45]],violet:[[.62,.36,1.05],[.22,.14,.55]],green:[[.40,.85,.40],[.10,.32,.38]],gold:[[1.15,.66,.30],[.38,.18,.08]]};
-  const MOOD=[['ice','cool','warm'],['ice','cool','green'],['ice','warm','cool'],['warm','ice','rose'],['green','ice','warm'],['warm','ice','gold']];
+    rose:[[1.05,.45,.60],[.35,.14,.45]],green:[[.40,.85,.40],[.10,.32,.38]],gold:[[1.15,.66,.30],[.38,.18,.08]]};
+  // 時間帯 [ここまでの分, 1本目の色, ほかの弧の色, 仕上げの色見本の番号]
+  const TOD=[[240,['cool','ice'],['cool','ice','green'],[0,1,4]],        // 深夜
+    [390,['rose','warm'],['rose','warm','gold','ice'],[3,5]],              // 夜明け
+    [600,['gold','ice'],['gold','ice','warm'],[5,2]],                      // 朝
+    [900,['ice','ice','cool'],['ice','ice','cool','gold'],[0,2]],          // 昼
+    [1050,['gold','ice'],['gold','warm','ice'],[5,0]],                     // 午後
+    [1170,['warm','rose'],['warm','rose','gold'],[3,5]],                   // 夕暮れ
+    [1441,['cool','ice'],['cool','ice','green','warm'],[1,2,4]]];          // 夜
+  const T=TOD.find(x=>mod<x[0]);
   const G=new Float32Array(80),set=(k,v)=>G.set(v,k*4);
-  const mood=Math.floor(r()*6);
+  const mood=pick(T[3]);
   const n=r()<.3?1:(r()<.65?2:3);
-  const ax=R(-.30,.30),ay=R(-.55,.55);
+  const th=Math.PI/2-TAU*(mod+.5)/1440+R(-.06,.06);
+  const ax=.30*Math.cos(th)*R(.8,1.08),ay=.56*Math.sin(th)*R(.8,1.08);
   set(0,[mood,n,ax,ay]);
   let base=null,rainbow=Math.floor(r()*n);
   for(let i=0;i<n;i++){
     let cx,cy,rad,asp,ro,t0,sw;
     if(i===0||!base||r()<.45){
       const px=i===0?ax:ax+R(-.35,.35),py=i===0?ay:ay+R(-.4,.4);
-      rad=Math.exp(R(Math.log(.35),Math.log(2.6)));asp=Math.exp(R(-.5,.45));ro=R(0,TAU);t0=R(-Math.PI,Math.PI);
+      rad=Math.exp(R(Math.log(i===0?.45:.35),Math.log(i===0?1.8:2.4)));asp=Math.exp(R(-.5,.45));t0=R(-Math.PI,Math.PI);
+      if(i===0){
+        // 文字盤に沿って曲がる: その場所での弧の外向きが、画面の中心から外へ向く(3割は逆に反る)
+        const phi=Math.atan2(ay,ax)+(r()<.7?0:Math.PI)+R(-.7,.7);
+        ro=phi-Math.atan2(Math.sin(t0),Math.cos(t0)/asp);
+      }else ro=R(0,TAU);
       const ex=rad*asp*Math.cos(t0),ey=rad*Math.sin(t0);
       cx=px-(Math.cos(ro)*ex-Math.sin(ro)*ey);cy=py-(Math.sin(ro)*ex+Math.cos(ro)*ey);
-      sw=R(.35,1.5)/Math.sqrt(rad);
+      sw=R(.35,1.3)/Math.sqrt(rad);
     }else{[cx,cy,rad,asp,ro,t0]=base;rad*=R(1.15,1.6);t0+=R(-.5,.5);sw=R(.3,1.0)/Math.sqrt(rad);}
     if(i===0)base=[cx,cy,rad,asp,ro,t0];
     const veil=i>0&&r()<.3;                                // うしろの淡いもや
     const gw=veil?R(1.7,2.3):R(.8,1.6);
-    const [h,w]=C[i===0?pick(['ice','ice','cool','warm']):pick(MOOD[mood])].map(c=>c.map(v=>v*R(.92,1.08)));
+    const [h,w]=C[i===0?pick(T[1]):pick(T[2])].map(c=>c.map(v=>v*R(.92,1.08)));
     const fr=i===rainbow?R(.8,1.1):R(.3,.6);
     set(1+i*5,[cx,cy,rad,asp]);
     set(2+i*5,[ro,t0,sw,gw]);
@@ -374,21 +430,20 @@ function compose(seed){
 }
 /*GEN-END*/
 const cache=new Map();
-function plan(seed){let g=cache.get(seed);if(!g){g=compose(seed);cache.set(seed,g);if(cache.size>8)cache.delete(cache.keys().next().value)}return g}
+function plan(seed,mod){const k=seed+':'+mod;let g=cache.get(k);if(!g){g=compose(seed,mod);cache.set(k,g);if(cache.size>8)cache.delete(cache.keys().next().value)}return g}
 
 /* ---- 時計 ---- */
-// 形の種は「1970年からの通算の分」(FASTのときは12秒ごと)
-let skip=0;
+// 形の種は「1970年からの通算の分」。mod=その日の0時からの分。FASTのときは12秒で15分ずつ進む(約19分で一日)
+const AT=Q.get('at');let shiftMs=0;      // 確認用: ?at=18:30 でその時刻として見る
+if(AT&&/^\d{1,2}:\d{2}$/.test(AT)){const [h,m]=AT.split(':').map(Number),d=new Date();shiftMs=((h*60+m)-(d.getHours()*60+d.getMinutes()))*60000;}
 function clockState(){
-  const d=new Date();
-  let sec=d.getSeconds()+d.getMilliseconds()/1000,slot,inSlot,minute=d.getMinutes();
-  if(FAST){const T=Date.now()/1000;slot=Math.floor(T/12);inSlot=T-slot*12;sec=inSlot*5;}
-  else{slot=Math.floor(Date.now()/60000);inSlot=sec;}
-  return {slot,inSlot,sec:FSEC>=0?FSEC:sec,minute,hourSec:minute*60+sec};
+  const ms=Date.now()+shiftMs,d=new Date(ms);
+  let sec=d.getSeconds()+d.getMilliseconds()/1000,slot,inSlot,minute=d.getMinutes(),mod,day,step=1;
+  if(FAST){const T=ms/1000;slot=Math.floor(T/12);inSlot=T-slot*12;sec=inSlot*5;const V=slot*15;mod=((V%1440)+1440)%1440;day=V-mod;step=15;}
+  else{slot=Math.floor(ms/60000);inSlot=sec;mod=d.getHours()*60+d.getMinutes();day=slot-mod;}
+  return {slot,inSlot,sec:FSEC>=0?FSEC:sec,minute,mod,day,step};
 }
-const idx=s=>(FIX>=0?FIX:s)+skip*100003;
 const MIXT=7.5;
-let manual=null,lastManual=-1;   // ✦で起こした入れ替わり {from,to,t}
 
 let hintTimer=0;
 function showHint(h,ms){hint.innerHTML=h;hint.classList.remove('off');clearTimeout(hintTimer);hintTimer=setTimeout(()=>hint.classList.add('off'),ms)}
@@ -396,49 +451,110 @@ const now=()=>performance.now()/1000;
 // 寄り: その形が出てからの秒数で、1分かけて少しずつ近づく
 const zoomOf=age=>1-.05*Math.min(1,age/67);
 
+/* ---- フィルム: 今日0時から今までの光を1枚に重ねて焼く(多重露光) ----
+   1分が終わるたびに、その分の光の芯だけを足す。古い光はほんの少しずつ薄れる(一日でおよそ半分)。
+   ページを開いた時は0時から今までを一気に現像する。0時になったら6秒かけて消えて巻き戻る */
+const CBF=!!gl.getExtension('EXT_color_buffer_float');
+let useF=CBF,ACCK=1,DECAY=.9988;
+const BURNW=.045,REWIND=6;
+const acc={tex:gl.createTexture(),fb:gl.createFramebuffer(),w:0,h:0};
+const dummy=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,dummy);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(4));
+let burned=0,filmDay=null,rewindAt=-1,devRate=24;
+function makeAcc(){
+  const k=Math.min(window.devicePixelRatio||1,2)/3,w=Math.max(64,Math.round(innerWidth*k)),h=Math.max(64,Math.round(innerHeight*k));
+  if(w===acc.w&&h===acc.h)return;
+  acc.w=w;acc.h=h;
+  for(;;){
+    ACCK=useF?1:.25;DECAY=useF?.9988:1;
+    gl.bindTexture(gl.TEXTURE_2D,acc.tex);
+    gl.texImage2D(gl.TEXTURE_2D,0,useF?gl.RGBA16F:gl.RGBA8,w,h,0,gl.RGBA,useF?gl.HALF_FLOAT:gl.UNSIGNED_BYTE,null);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,acc.fb);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,acc.tex,0);
+    const ok=gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE;
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    if(ok||!useF)break;useF=false;
+  }
+  clearAcc();
+}
+function clearAcc(){
+  gl.bindFramebuffer(gl.FRAMEBUFFER,acc.fb);gl.clearColor(0,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT);gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+  burned=0;
+}
+// その日の分 from..to-1 を焼き付ける
+function burn(day,from,to){
+  if(to<=from)return;
+  gl.bindTexture(gl.TEXTURE_2D,dummy);                     // 焼いている最中のフィルムは読まない
+  gl.bindFramebuffer(gl.FRAMEBUFFER,acc.fb);gl.viewport(0,0,acc.w,acc.h);
+  gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.CONSTANT_COLOR);gl.blendColor(DECAY,DECAY,DECAY,1);
+  gl.uniform1i(U.uPass,1);gl.uniform2f(U.uRes,acc.w,acc.h);gl.uniform1f(U.uMix,0);gl.uniform1f(U.uZA,1);
+  gl.uniform1f(U.uBurn,BURNW*ACCK);gl.uniform1f(U.uPx,2/Math.min(acc.h,acc.w*2));
+  for(let m=from;m<to;m++){
+    gl.uniform1f(U.uT,1000+((day+m)%997)*3.1);
+    gl.uniform4fv(U.uGA,plan(day+m,m));
+    gl.drawArrays(gl.TRIANGLES,0,3);
+  }
+  gl.disable(gl.BLEND);gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,canvas.width,canvas.height);
+  gl.uniform1i(U.uPass,0);gl.bindTexture(gl.TEXTURE_2D,acc.tex);
+}
+function filmStep(cs,t){
+  let film=1;
+  if(filmDay===null)filmDay=cs.day;
+  if(cs.day!==filmDay&&rewindAt<0)rewindAt=t;             // 0時: フィルムを巻き戻す
+  if(rewindAt>=0){
+    const e=(t-rewindAt)/REWIND;
+    if(e<1)film=1-e*e*(3-2*e);
+    else{clearAcc();filmDay=cs.day;rewindAt=-1;devRate=24;}
+  }
+  if(rewindAt<0&&burned<cs.mod){const to=Math.min(cs.mod,burned+devRate);burn(filmDay,burned,to);burned=to;}
+  gl.uniform1f(U.uFilm,film);gl.uniform1f(U.uAccK,ACCK);
+}
+gl.uniform1i(U.uAcc,0);
+
 /* ---- 画面の大きさと画質の自動調整 ---- */
 let W=1,H=1,dpr=1,qual=1;
 function resize(){
   dpr=Math.min(window.devicePixelRatio||1,2)*qual;W=innerWidth;H=innerHeight;
   canvas.width=Math.max(1,Math.round(W*dpr));canvas.height=Math.max(1,Math.round(H*dpr));
   gl.viewport(0,0,canvas.width,canvas.height);
+  makeAcc();
 }
 addEventListener('resize',resize);resize();
 let fpsAcc=0,fpsN=0,fpsT=now();
 function adapt(dt){
   fpsAcc+=dt;fpsN++;
   if(now()-fpsT>2.5){const ms=fpsAcc/fpsN*1000;fpsAcc=0;fpsN=0;fpsT=now();
+    if(burned<filmMod)return;                            // 現像中は画質を変えない
     if(ms>24&&qual>.55){qual=Math.max(.55,qual-.15);resize()}
     else if(ms<15&&qual<1){qual=Math.min(1,qual+.1);resize()}}
 }
+let filmMod=0;
 
 /* ---- 描画 ---- */
 let prevSlot=null,flareAt=-99,prevT=now(),t0=now();
 function frame(){
   const t=now(),dt=Math.min(.1,t-prevT);prevT=t;adapt(dt);
-  const cs=clockState();
+  const cs=clockState();filmMod=cs.mod;
   if(prevSlot!==null&&cs.slot!==prevSlot)flareAt=t;
   prevSlot=cs.slot;
-  let a=idx(cs.slot),b=a,mix=0;
-  const mt=FAST?cs.inSlot:cs.inSlot;
-  if(mt<MIXT&&FIX<0){a=idx(cs.slot-1);b=idx(cs.slot);mix=mt/MIXT;}
-  if(manual){const e=t-manual.t;if(e<MIXT){a=manual.from;b=manual.to;mix=e/MIXT}else{lastManual=manual.t;manual=null}}
-  if(a===b)mix=0;
+  filmStep(cs,t);
+  // 今の1分の光(毎分0秒に、前の1分の光が粒にほどけて入れ替わる)
+  const cur=FIX>=0?plan(FIX,cs.mod):plan(cs.day+cs.mod,cs.mod);
+  let A=cur,mix=0;
+  if(cs.inSlot<MIXT&&FIX<0){A=plan(cs.day+cs.mod-cs.step,(cs.mod-cs.step+1440)%1440);mix=cs.inSlot/MIXT;}
   mix=mix*mix*(3-2*mix);
   const flare=Math.exp(-Math.max(0,t-flareAt)*1.2)*(t-flareAt<8?1:0);
   let leak=0;
   if(FLEAK)leak=1;else if(!FAST&&cs.minute===0&&cs.inSlot<30){const x=cs.inSlot/30;leak=Math.pow(Math.sin(Math.PI*x),2)}
   gl.uniform2f(U.uRes,canvas.width,canvas.height);
   gl.uniform1f(U.uT,t-t0+1000);
-  gl.uniform4fv(U.uGA,plan(a));gl.uniform4fv(U.uGB,plan(b));gl.uniform1f(U.uMix,mix);
+  gl.uniform4fv(U.uGA,A);gl.uniform4fv(U.uGB,cur);gl.uniform1f(U.uMix,mix);
   gl.uniform1f(U.uSec,(cs.sec%60)/60);
   gl.uniform1f(U.uFlare,flare);gl.uniform1f(U.uLeak,leak);
   gl.uniform1f(U.uFrame,Math.floor((t-t0)*24));
   // 寄り(入れ替わり中は、元の形は前の1分の終わりの寄りのまま)
   let zA=zoomOf(cs.inSlot),zB=zA;
-  if(manual){zA=zoomOf(t-manual.t+60);zB=zoomOf(t-manual.t);}
-  else if(mix>0){zA=zoomOf(cs.inSlot+60);zB=zoomOf(cs.inSlot);}
-  else if(lastManual>=0&&t-lastManual<cs.inSlot)zA=zB=zoomOf(t-lastManual);
+  if(mix>0){zA=zoomOf(cs.inSlot+60);zB=zoomOf(cs.inSlot);}
   gl.uniform1f(U.uZA,zA);gl.uniform1f(U.uZB,zB);
   // 毎秒の脈
   const fs=cs.sec%1;gl.uniform1f(U.uTick,FSEC>=0?0:Math.exp(-fs*3.5)*(1-Math.exp(-fs*14)));
@@ -455,17 +571,17 @@ function frame(){
   gl.drawArrays(gl.TRIANGLES,0,3);
   requestAnimationFrame(frame);
 }
+// ✦: 今日の光を0時から早回しで焼き直す
 function mutate(){
-  const cs=clockState();const from=idx(cs.slot);skip++;const to=idx(cs.slot);
-  manual={from,to,t:now()};flareAt=now();
-  APKit.toast&&APKit.toast('粒にほどいて、次の光へ');
+  clearAcc();devRate=6;flareAt=now();
+  APKit.toast&&APKit.toast('今日の光を、0時から焼き直す');
 }
 if(window.APKit){
   APKit.init({canvas:canvas,gifName:'halation-loop',clockFormat:'spec',dock:true,autoHide:true,fullscreenButton:false,buttons:[
     {label:'✦',name:'mutate',onClick:mutate}
   ]});
 }
-showHint('毎分0秒、光は粒にほどけて、まだ誰も見ていない形へ<br>きらめきは秒針、5分ごとに流れ星',6500);
+showHint('この一日の光が、フィルムに少しずつ焼き付いていく<br>0時に巻き戻る。きらめきは秒針、5分ごとに流れ星',7000);
 requestAnimationFrame(frame);
 })();
 </script>
