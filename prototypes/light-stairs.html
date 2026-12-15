@@ -25,7 +25,8 @@
      ・243本でも重くならないように、1画素ごとに「その高さを通る光のうち、近い数本」だけを計算する(全部の光は数えない)
      ・✦=5分ぶんの育ち方とほどけ方を、30秒の早回しで見せる
      確認用: ?at=14:37:50 でその時刻として見る / ?fast=1 で1分を15秒に / ?sec=0〜59.9 で秒を固定
-     WebGL2・シェーダー1枚(+読み込み時に1回だけ模様を焼く)・音なし。重さは普通(1画素あたり光およそ20本とプリズム1〜2個。画質はコマの速さで自動調整) -->
+     WebGL2・シェーダー1枚(+読み込み時に1回だけ模様を焼く)・音なし。重さは普通(1画素あたり光およそ20本とプリズム1〜2個、手前のぼけた玉9つまで。画質はコマの速さで自動調整)
+     カメラ(おっちゃん「なんかもっとカメラワークとかの動きが欲しいな」「美しくね」): 5分で一巡。毎分、新しい段に寄り→伸びる光を追って下りながら引き→床に届く頃は全体(段の数・床の目盛り・上の輪が読める)。5分目は243本の滝を引きで見せ、ほどけと一緒に天窓へ戻る。寄った時は上下の光がやわらかくぼけ(ピント)、手前に光の玉、もやは奥・塵は手前でずれて奥行きが出る -->
 <script src="../ap-kit.js"></script>
 <style>
 html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#04050a}
@@ -111,6 +112,9 @@ uniform float uMin;     // 0〜59(床の目盛り)
 uniform float uGrain;   // 粒子の溶け替え 0〜1
 uniform vec4 uGO;       // 粒子の模様の位置(今・次)
 uniform sampler2D uTex; // 読み込み時に焼いた模様
+uniform vec4 uCam;      // カメラ: 見ている中心(x,y)、寄り(1=全体)、傾き(ラジアン)
+uniform vec2 uPersp;    // カメラの奥行きの傾き(横・縦)
+uniform vec2 uFocus;    // ピント: 合っている高さ、外れた所のぼけ具合
 out vec4 o;
 const float PI=3.14159265,TAU=6.2831853,R3=1.7320508;
 const float YF=-.34,HH=.64,YA=.43,D1=.12;   // 床の高さ、一番上のプリズムから床まで、天窓の高さ、1段目の横の間隔
@@ -138,7 +142,8 @@ float sdTri(vec2 p,float r){
   if(p.x+R3*p.y>0.)p=vec2(p.x-R3*p.y,-R3*p.x-p.y)/2.;
   p.x-=clamp(p.x,-2.*r,0.);return -length(p)*sign(p.y);
 }
-vec2 P;float PX;float HZ,ST;  // 今の画素、1画素の大きさ、もやの濃さ
+vec3 h3(vec2 p){vec3 p3=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));p3+=dot(p3,p3.yxz+33.33);return fract((p3.xxy+p3.yzz)*p3.zyx);}
+vec2 P;float PX;float DEF;float HZ,ST;  // 今の画素、1画素の大きさ、もやの濃さ
 vec3 acc=vec3(0.);float lightSum=0.;
 // 1本の光(a→b)。g=伸びた割合、w=太さ、amp=明るさ、hc=光暈の届く距離、hd=伸びている先の光の粒
 void beam(vec2 a,vec2 b,float g,float w,vec3 col,float amp,float hc,float hd){
@@ -148,9 +153,9 @@ void beam(vec2 a,vec2 b,float g,float w,vec3 col,float amp,float hc,float hd){
   float dy=t-clamp(t,0.,g*L);
   float r=sqrt(e*e+dy*dy);
   if(r>hc)return;
-  float ww=w+PX*.6;
+  float w0=w+PX*.6,ww=w0+DEF;              // ピントが外れた所は、同じ明るさのまま太くやわらかく
   float cut=smoothstep(hc,hc*.35,r);
-  float core=exp(-r*r/(ww*ww));
+  float core=exp(-r*r/(ww*ww))*w0/ww*smoothstep(hc,hc*.5,r);
   float halo=exp(-r/(ww*5.5))*.26*(.35+1.25*HZ)*(.75+.5*ST)*cut;
   acc+=(col*(core*1.25+halo)+WARM*exp(-r/(ww*12.))*.05*dot(col,vec3(.33))*cut)*amp;
   lightSum+=halo*1.4*amp;
@@ -174,14 +179,14 @@ void prism(vec2 c,float r,float lit,float fl,float a0,float aw,float al){
   vec2 q=P-c;
   if(abs(q.x)>r*1.6||abs(q.y)>r*1.6)return;
   float d=sdTri(q,r);
-  float rimW=PX*.9+r*.012;
-  float rim=exp(-abs(d)/rimW);
+  float rim0=PX*.9+r*.012,rimW=rim0+DEF*.7;
+  float rim=exp(-abs(d)/rimW)*sqrt(rim0/rimW);
   // 縁の色: 底の縁ほど虹にずれる(分散)
   float xs=clamp(q.x/r,-1.,1.);
   vec3 rc=mix(vec3(.75,.85,1.),colA(a0+xs*aw*.5,.25),smoothstep(0.,-.6*r,q.y));
   float glint=.55+.45*sin(q.x*4./r+q.y*3./r-uT*.35+c.x*20.);  // ゆっくり縁を回る光
   // 小さなプリズムは白い縁より色の粒に見せる
-  float tiny=smoothstep(.012,.003,r);
+  float tiny=smoothstep(18.,4.5,r/PX);   // 画面の上で小さいプリズムだけ(寄ればちゃんと三角に見える)
   rc=mix(rc,colA(a0,.15),tiny*.7);
   vec3 col=rc*rim*(.16+.9*lit+1.6*fl)*glint*(1.-.45*tiny);
   col+=rc*exp(-abs(d)/(r*.10))*(.02+.07*lit+.12*fl);
@@ -208,7 +213,7 @@ void floorSet(int d,float amp,float dyf){
   if(amp<=0.)return;
   float D=Dd(d);float Q=(P3[d-1]-1.)*.5;
   float m0=floor(P.x/D+.5);
-  float sw=clamp(D*.3,.0007,.0045),wr=min(.012,D*1.2),wh=.55/P3[d-1];
+  float sw=clamp(D*.3,.0007,.0045)+DEF,wr=min(.012,D*1.2),wh=.55/P3[d-1];
   for(int i=-1;i<=1;i++){
     float mm=m0+float(i);
     float r3=mm-3.*floor(mm/3.);
@@ -226,9 +231,18 @@ void floorSet(int d,float amp,float dyf){
 float floorX(int d){return 1.5*D1*(1.-1./P3[d-1])+2.*Dd(d);}
 void main(){
   vec2 fc=gl_FragCoord.xy;
-  P=(fc-.5*uRes)*uK;PX=uK;
-  vec4 tx=texture(uTex,P*.62+vec2(uT*.0021,-uT*.0013));
-  vec4 tx2=texture(uTex,P*1.7+vec2(-uT*.0034,uT*.0017)+.37);
+  // カメラ: 画面の点→作品の座標。寄る・傾ける・少し奥行きをつける
+  vec2 sq=(fc-.5*uRes)*uK;                 // 画面の中心からの位置(全体が入る大きさで)
+  float cr=cos(uCam.w),sr=sin(uCam.w);
+  vec2 rq=mat2(cr,sr,-sr,cr)*sq;
+  float pw=1.+dot(uPersp,rq);
+  vec2 q=rq/(uCam.z*pw);                   // カメラの中心から見た作品の座標
+  P=q+uCam.xy;PX=uK/(uCam.z*pw);
+  DEF=uFocus.y*max(0.,abs(P.y-uFocus.x)-.035);
+  // もやは奥の層(カメラより少し遅れて動く)
+  vec2 qf=q*pow(uCam.z,.3)+uCam.xy*.6;
+  vec4 tx=texture(uTex,qf*.62+vec2(uT*.0021,-uT*.0013));
+  vec4 tx2=texture(uTex,qf*1.7+vec2(-uT*.0034,uT*.0017)+.37);
   HZ=mix(tx.r,tx2.r,.35);ST=tx2.g;
   int c=int(uC+.5);
 
@@ -381,7 +395,8 @@ void main(){
 
   // もやの中の光(光の近くだけ、もやと塵が照らされる)
   float ls=min(lightSum,3.)*smoothstep(YF-.015,YF+.01,P.y);
-  float dust=texture(uTex,P*1.15+vec2(.11,-uT*.0045)).b;
+  vec2 qn=q*pow(uCam.z,-.25)+uCam.xy*1.35;   // 手前の塵(カメラより速く動く)
+  float dust=texture(uTex,qn*1.15+vec2(.11,-uT*.0045)).b;
   float dust2=texture(uTex,P*.8+vec2(.53,-uT*.0028)).b;
   acc+=vec3(.95,.9,1.)*(dust*.8+dust2*.4)*ls*.5;
   acc+=vec3(.55,.6,.85)*HZ*ls*.05;
@@ -392,6 +407,27 @@ void main(){
   bg+=vec3(.5,.55,.8)*cone*(.4+HZ)*(.3+.7*uSky);
   bg+=vec3(.25,.2,.35)*HZ*.025;
   vec3 col=bg+acc;
+
+  // 手前のぼけた光の玉(カメラが寄るほど見える。光の近くの玉だけ色づく)
+  {
+    float zN=pow(uCam.z,-.4);
+    vec2 bq=q*zN+uCam.xy*1.75+vec2(0.,uT*.0016);
+    float G=.075,bk=(.012+.07*smoothstep(1.15,2.6,uCam.z))*uSky;
+    vec2 id0=floor(bq/G);
+    for(int i=-1;i<=1;i++)for(int j=-1;j<=1;j++){
+      vec2 id=id0+vec2(float(i),float(j));
+      vec3 rn=h3(id);
+      if(rn.z<.55)continue;
+      vec2 ctr=(id+.2+.6*rn.xy)*G;
+      float rad=G*(.22+.5*fract(rn.z*7.13));
+      float d=length(bq-ctr);
+      if(d>rad)continue;
+      vec2 cw=uCam.xy+(ctr-bq)/zN+q;     // 玉の中心が重なる作品の場所
+      float near=smoothstep(.3,.08,abs(cw.x))*smoothstep(.62,.3,cw.y)*smoothstep(-.46,-.3,cw.y);
+      float disc=smoothstep(rad,rad*.88,d)*(.55+.45*smoothstep(rad*.5,rad*.95,d));
+      col+=mix(colA(clamp(cw.x*1.6,-.5,.5),.45),vec3(.8,.85,1.),.3)*disc*near*bk*(.4+.6*fract(rn.x*3.7));
+    }
+  }
 
   // 仕上げ: やわらかく頭打ち、粒子、周辺減光
   col=1.-exp(-col*1.15);
@@ -425,7 +461,7 @@ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.REPEAT);gl.texParameteri(gl.
   gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.deleteFramebuffer(fb);
 }
 const P=prog(FS);gl.useProgram(P);
-const U={};['uRes','uK','uT','uC','uSky','uBG','uRA','uRL','uRF','uOld','uFN','uFO','uBloom','uSheet','uTrunk','uShutter','uHour','uMin','uGrain','uGO','uTex'].forEach(n=>U[n]=gl.getUniformLocation(P,n));
+const U={};['uRes','uK','uT','uC','uSky','uBG','uRA','uRL','uRF','uOld','uFN','uFO','uBloom','uSheet','uTrunk','uShutter','uHour','uMin','uGrain','uGO','uTex','uCam','uPersp','uFocus'].forEach(n=>U[n]=gl.getUniformLocation(P,n));
 gl.uniform1i(U.uTex,0);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,TEX);
 
 
@@ -498,6 +534,49 @@ function stateAt(c,sec){
   }
   return {c,sky,shutter,BG,RA,RL,RF,old,fN,fO,bloom,sheet,trunk:[trunkA,trunkS]};
 }
+// カメラの道筋(5分=300秒で一巡)。[秒, 中心x, 中心y, 寄り, 傾き(度), 奥行きの傾き横, 縦]
+// 毎分: 新しい段が生まれる所へ寄り → 伸びる光を追って下りながら引く → 床に届く頃は全体(床の目盛りと上の輪が読める)
+// 5分目: いちばん細かい段に寄ってから、243本の滝を引きで見せ、ほどけと一緒に天窓へ戻る
+const CAMK=[
+  [0,   0,   .47, 2.5, -2,   0,   .25],
+  [6,   0,   .39, 2.15,-1.5, .10, .20],
+  [24,  .01, .20, 1.6, -.5,  .22, .10],
+  [42,  0,   .07, 1.15, .5,  .12, 0],
+  [56,  0,   .05, 1.05, 1,  -.08,-.04],
+  [68,  .05,-.05, 1.75, 1.5,-.32,-.10],
+  [84,  .03,-.10, 1.5,  1,  -.22, 0],
+  [102, 0,  -.03, 1.18, 0,   0,   .05],
+  [116, 0,   .05, 1.05,-.5,  .16, 0],
+  [129,-.07,-.17, 2.1, -1.5, .36,-.14],
+  [147,-.04,-.21, 1.72,-1,   .26,-.05],
+  [165, 0,  -.08, 1.25, 0,   .04, .05],
+  [176, 0,   .05, 1.05, .5, -.14, 0],
+  [190, .085,-.255,2.7, 1.5,-.42,-.18],
+  [207, .05,-.26, 2.15, 1,  -.32,-.08],
+  [226, 0,  -.11, 1.3,  0,  -.04, .05],
+  [236, 0,   .05, 1.05,-.5,  .14, 0],
+  [250,-.05,-.285,3.0, -1.5, .42,-.22],
+  [264,-.02,-.21, 2.0, -1,   .28,-.08],
+  [279, 0,   .04, 1.0,  0,   0,   0],
+  [289, 0,   .05, .97,  .5, -.08, .05],
+  [296, 0,   .30, 1.6, -1,  -.04, .18]
+];
+// 秒τ(0〜300)のカメラ。点と点の間は、速さがなめらかにつながる曲線でつなぐ(止まらず、ゆっくり加減速)
+function camAt(c,sec){
+  const T=300,n=CAMK.length,tau=((c*60+sec)%T+T)%T;
+  const key=i=>{const k=CAMK[((i%n)+n)%n],w=Math.floor(i/n);return [k[0]+w*T,k[1],k[2],Math.log(k[3]),k[4],k[5],k[6]];};
+  let i=0;while(i<n-1&&CAMK[i+1][0]<=tau)i++;
+  const a=key(i),b=key(i+1),p=key(i-1),q=key(i+2);
+  const h=b[0]-a[0],u=(tau-a[0])/h,u2=u*u,u3=u2*u;
+  const out=[];
+  for(let j=1;j<7;j++){
+    const ma=(b[j]-p[j])/(b[0]-p[0])*h,mb=(q[j]-a[j])/(q[0]-a[0])*h;
+    out.push((2*u3-3*u2+1)*a[j]+(u3-2*u2+u)*ma+(-2*u3+3*u2)*b[j]+(u3-u2)*mb);
+  }
+  const z=Math.exp(out[2]),f=Math.max(0,Math.min(1,(z-1.3)/1.5));
+  // 寄った時だけ、ピントの合っていない上下の光がやわらかくぼける
+  return {x:out[0],y:out[1],z,roll:out[3]*Math.PI/180,px:out[4],py:out[5],fy:out[1],fs:.045*f*f*(3-2*f)};
+}
 /*STATE-END*/
 
 /* ---- 画面の大きさと画質の自動調整 ---- */
@@ -553,6 +632,8 @@ function frame(){
   gl.uniform1f(U.uHour,h%12);
   gl.uniform1f(U.uMin,m);
   const gs=grainState(t);gl.uniform4f(U.uGO,gs[0],gs[1],gs[2],gs[3]);gl.uniform1f(U.uGrain,gs[4]);
+  const cm=camAt(c,s);
+  gl.uniform4f(U.uCam,cm.x,cm.y,cm.z,cm.roll);gl.uniform2f(U.uPersp,cm.px,cm.py);gl.uniform2f(U.uFocus,cm.fy,cm.fs);
   gl.drawArrays(gl.TRIANGLES,0,3);
   if(!shown){shown=true;requestAnimationFrame(()=>veil.classList.add('off'));}
   requestAnimationFrame(frame);
