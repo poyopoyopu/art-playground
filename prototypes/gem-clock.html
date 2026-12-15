@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#030308">
+<title>GEM CLOCK — 1つの宝石が、中で光を3回はね返して時を刻む</title>
+<!-- GEM CLOCK(宝石の時計) — クロちゃん(Claude)作。2026-12-16 おっちゃん「ローディングは長くても構わん すげー美しいのがいいな」→ 宝石の時計の案で作成。
+     法則: 画面にあるのは、ブリリアントカットの宝石1つと、それを照らす見えない光の部屋だけ。入った光は宝石の中で3回はね返り、
+       出るときに色ごとに曲がり方が違うので虹色に散る(ファイア)。宝石が回ると、どの面からどの光が出るかが変わる。
+     ・時計として: 秒=宝石は1分で1回転する(0秒=正面、15秒=横顔、30秒=裏、45秒=反対の横顔)。
+       分=毎分0秒、正面を向いた瞬間に一番強く光り、宝石が闇に投げる虹の光(長い方)が次の分へ動く。
+       時=少し内側の、やわらかい虹の光(短い方)。どちらも文字盤と同じく上が0、右回り。うすい12の点が目盛り
+     ・自己相似: 8回対称の面の並び(テーブル・スター・ベゼル・ガードル・パビリオン)が、中の3回の反射で万華鏡のように3段重なって見える
+     ・傾き: 傾きボタン(iPhoneはタップで許可)で、光の部屋が傾きに合わせて回る=光源が動く。使わない間は光源がゆっくり自分で動く。PCはマウスで動く
+     ・✦=光の部屋を作り直す(ランプの数・場所・色が変わり、きらめき方が変わる)。↻=最初の部屋に戻す
+     ・読み込みで重い準備を済ませる: 映り込み用の光の部屋(2048×1024、ソフトボックス・細長いライト・リングライト・小さなランプ数十個)を先に描いておく。
+       見ている間は、宝石の73面に対して光の通り道をたどる計算だけ(1画素ごとに入口+中で最大4回、出口は7色ぶん)
+     ・仕上げ: 強い光から四方に伸びる光芒、にじみ、止まったフィルムの粒(8秒かけてゆっくり溶け替わる。チカチカさせない)、周辺減光
+     確認用: ?at=10:42:05 でその時刻 / ?sec=0〜59 で秒を固定 / ?fast=1 で10倍速 / ?room=数字 で光の部屋 / ?tilt=x,y で傾き固定(-1〜1) / ?lite=1 で反射1回の軽い版 / ?bounces=1〜3
+     WebGL2。重さは重い(宝石のある画素ごとに73面との交差を最大5回)。コマが遅いと解像度を自動で下げ、それでも遅ければ反射の回数を減らす -->
+<script src="../ap-kit.js"></script>
+<style>
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#030308}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+#hint{position:fixed;left:0;right:0;top:calc(env(safe-area-inset-top) + 66px);text-align:center;color:rgba(235,238,250,.74);text-shadow:0 0 8px rgba(0,0,0,.8);font:500 11px/1.7 system-ui,-apple-system,sans-serif;letter-spacing:.12em;pointer-events:none;transition:opacity 1.6s;opacity:0}
+#hint.on{opacity:1}
+#load{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:#030308;color:rgba(225,230,248,.7);font:500 11px/1.6 system-ui,-apple-system,sans-serif;letter-spacing:.32em;transition:opacity 1.8s;pointer-events:none;z-index:20}
+#load.off{opacity:0}
+#bar{width:120px;height:1px;background:rgba(255,255,255,.12);overflow:hidden}
+#bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#7ad0ff,#fff,#ffb6d9);transition:width .3s}
+#error{position:fixed;left:18px;right:18px;bottom:24px;text-align:center;color:#c98aa0;font:12px/1.5 system-ui,sans-serif;display:none;z-index:30}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas><div id="hint"></div>
+<div id="load"><div id="ltxt">宝石を磨いています</div><div id="bar"><i></i></div></div>
+<div id="error">この端末では WebGL2 を利用できません。</div>
+<script>
+'use strict';
+/*DATA-BEGIN*/
+// 宝石の形(ブリリアントカット)・色ごとの屈折・光の部屋のランプ。描画を確かめる道具からも読むので、ここは純粋な計算だけにする
+const GEM={
+  D:Math.PI/180,
+  // 面 = 半空間 n·x <= d の集まり(凸多面体)。y が上(テーブル)。ガードル半径1
+  planes(){
+    const D=this.D,P=[],g=.016,tbl=.565,ca=34.5*D,pa=40.8*D,sa=21.8*D,uga=41.5*D,lga=42.2*D;
+    const yT=g+(1-tbl)*Math.tan(ca),yC=-g-Math.tan(pa),mid=(yT+yC)/2;
+    const add=(n,p)=>{const l=Math.hypot(n[0],n[1],n[2]);n=n.map(v=>v/l);P.push([n[0],n[1],n[2],n[0]*p[0]+n[1]*(p[1]-mid)+n[2]*p[2]])};
+    add([0,1,0],[0,yT,0]);                                                     // テーブル
+    for(let k=0;k<8;k++){
+      const f=k*Math.PI/4,s=f+Math.PI/8,rm=tbl*Math.cos(Math.PI/8);
+      add([Math.sin(ca)*Math.cos(f),Math.cos(ca),Math.sin(ca)*Math.sin(f)],[Math.cos(f),g,Math.sin(f)]);         // ベゼル
+      add([Math.sin(sa)*Math.cos(s),Math.cos(sa),Math.sin(sa)*Math.sin(s)],[rm*Math.cos(s),yT,rm*Math.sin(s)]); // スター
+      for(const e of[-1,1]){const a=s+e*Math.PI/16;
+        add([Math.sin(uga)*Math.cos(a),Math.cos(uga),Math.sin(uga)*Math.sin(a)],[Math.cos(s),g,Math.sin(s)]);    // アッパーガードル
+        add([Math.sin(lga)*Math.cos(a),-Math.cos(lga),Math.sin(lga)*Math.sin(a)],[Math.cos(s),-g,Math.sin(s)])}  // ローワーガードル
+      add([Math.sin(pa)*Math.cos(f),-Math.cos(pa),Math.sin(pa)*Math.sin(f)],[Math.cos(f),-g,Math.sin(f)]);      // パビリオン
+    }
+    for(let j=0;j<16;j++){const a=j*Math.PI/8;add([Math.cos(a),0,Math.sin(a)],[Math.cos(a),0,Math.sin(a)])}    // ガードル
+    return P;
+  },
+  NK:7,
+  spec(x){x=Math.min(1,Math.max(0,x));const G=(c,w)=>Math.exp(-(((x-c)/w)**2));return[G(.92,.16)+.35*G(.05,.08),G(.6,.17),G(.22,.16)]},
+  // 7色(0=紫…6=赤)。各色の重みは足すと白になるようにそろえる。屈折率は本物のダイヤ(分散0.044)の約3倍にして虹を見やすく
+  spectrum(){
+    const w=[],ior=[],sum=[0,0,0];
+    for(let k=0;k<this.NK;k++){const x=k/(this.NK-1),c=this.spec(x);w.push(c);c.forEach((v,i)=>sum[i]+=v);ior.push(2.42+(.5-x)*.13)}
+    return{w:w.map(c=>c.map((v,i)=>v/sum[i])),ior};
+  },
+  rng(seed){let a=seed>>>0||1;return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}},
+  // 光の部屋。ランプ: [方向x,y,z,角半径], [r,g,b,強さ]
+  room(seed){
+    const R=this.rng(seed*9973+17),L=[],NL=48,T=[[1,.62,.34],[1,.8,.6],[1,.94,.86],[.92,.96,1],[.74,.86,1],[1,.86,.94]];
+    for(let i=0;i<NL;i++){
+      let y=R()*1.35-.35;y=Math.sign(y)*Math.pow(Math.abs(y),.8);       // 上の方に多め
+      const a=R()*Math.PI*2,r=Math.sqrt(Math.max(0,1-y*y));
+      const c=T[Math.floor(R()*T.length)],big=R()<.18;
+      L.push([r*Math.sin(a),y,r*Math.cos(a),(big?1.4:.45+R()*.55)*this.D],[c[0],c[1],c[2],big?6+R()*6:14+R()*30]);
+    }
+    const key=[(R()-.5)*.9,.55+R()*.35],strips=[.9+R()*.5,R()*.5-.25],ring=[(R()-.5)*.6,.15+R()*.35],tint=R();
+    return{L,key,strips,ring,tint};
+  }
+};
+/*DATA-END*/
+(function(){
+const canvas=document.getElementById('c'),hint=document.getElementById('hint'),errEl=document.getElementById('error'),
+      loadEl=document.getElementById('load'),barEl=document.querySelector('#bar i');
+const gl=canvas.getContext('webgl2',{alpha:false,antialias:false,depth:false,stencil:false,powerPreference:'high-performance'});
+if(!gl){errEl.style.display='block';loadEl.classList.add('off');return}
+const Q=new URLSearchParams(location.search);
+const floatRT=!!gl.getExtension('EXT_color_buffer_float');
+const parallel=gl.getExtension('KHR_parallel_shader_compile');
+const PL=GEM.planes(),NP=PL.length,SP=GEM.spectrum();
+
+/* ---------- シェーダー ---------- */
+const VS=`#version 300 es
+void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Position=vec4(p*2.-1.,0.,1.);}`;
+const COMMON=`#version 300 es
+precision highp float;
+const float PI=3.14159265,TAU=6.28318531;
+uniform float uEnc;
+vec3 enc(vec3 c){return uEnc>.5?c/(1.+c):c;}
+vec3 dec(vec3 c){return uEnc>.5?c/max(1.-c,.004):c;}
+float hash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+`;
+/*FS-BEGIN*/
+// 光の部屋(正距円筒の映り込み用の景色)。読み込み時と✦の時だけ描く
+const ENV_FS=COMMON+`
+#define NL 48
+uniform vec2 uSize;uniform vec4 uL[NL*2];uniform vec4 uRoom;uniform vec4 uRoom2;
+out vec4 o;
+vec3 dirOf(vec2 uv){float lon=(uv.x-.5)*TAU,th=uv.y*PI;return vec3(sin(th)*sin(lon),cos(th),sin(th)*cos(lon));}
+// 方向 c のまわりの角度座標
+vec2 ang(vec3 d,vec3 c){vec3 f=normalize(c),r=normalize(cross(vec3(0,1,0),f));if(dot(r,r)<.5)r=vec3(1,0,0);vec3 u=cross(f,r);float z=dot(d,f);return z<=0.?vec2(9.):vec2(atan(dot(d,r),z),atan(dot(d,u),z));}
+float box(vec2 q,vec2 h,float soft){vec2 a=abs(q)-h;return 1.-smoothstep(-soft,soft,max(a.x,a.y));}
+vec3 dirLL(float lon,float lat){return vec3(cos(lat)*sin(lon),sin(lat),cos(lat)*cos(lon));}
+void main(){
+  vec2 uv=gl_FragCoord.xy/uSize;vec3 d=dirOf(uv);
+  // 闇: 深い紺。上はわずかに明るく、床側はさらに暗い
+  vec3 c=mix(vec3(.004,.005,.011),vec3(.012,.014,.03),smoothstep(-.2,.9,d.y));
+  c+=vec3(.02,.012,.035)*exp(-pow((d.y-.05)/.12,2.))*mix(.6,1.,uRoom2.x);        // 地平線の淡い紫
+  // 部屋全体のやわらかい明るさ(上ほど明るい天井と、うすい壁)。これが無いと宝石が黒い石に見える
+  float lon=atan(d.x,d.z),band=smoothstep(.35,.75,.5+.5*sin(lon*5.+uRoom2.x*6.+d.y*4.))*smoothstep(.2,.6,.5+.5*sin(lon*3.-d.y*7.+uRoom2.x*11.));
+  c+=vec3(.30,.32,.37)*pow(smoothstep(-.15,1.,d.y),1.5)*(.05+.95*band)+vec3(.05,.05,.065)*smoothstep(-.6,.2,d.y)*(.3+.7*band);
+  // 大きなソフトボックス(白、内側にハニカムの細い格子)
+  vec2 q=ang(d,dirLL(uRoom.x,uRoom.y));
+  float sb=box(q,vec2(.26,.16),.03);
+  vec2 hc=fract(q*vec2(26.,30.))-.5;sb*=.86+.14*smoothstep(.5,.38,max(abs(hc.x),abs(hc.y)));
+  c+=vec3(1.,.985,.96)*sb*3.2*(1.-.4*smoothstep(.1,.36,length(q/vec2(.26,.16))));
+  vec2 qb=ang(d,dirLL(-uRoom.x*1.6+.5,uRoom.y*.55));c+=vec3(.96,.97,1.)*box(qb,vec2(.2,.13),.04)*1.7;   // 2つ目のソフトボックス(弱め)
+  // 左右の細長いライト(片方は少し暖色、片方は寒色)
+  for(int s=0;s<2;s++){float sg=s==0?-1.:1.;vec2 q2=ang(d,dirLL(sg*uRoom.z,uRoom.w));
+    c+=(s==0?vec3(1.,.9,.8):vec3(.82,.9,1.))*box(q2,vec2(.035,.5),.012)*2.6;}
+  // リングライト(カメラの後ろ)
+  vec2 q3=ang(d,dirLL(PI+uRoom2.y,uRoom2.z));float rr=length(q3);
+  c+=vec3(.95,.97,1.)*exp(-pow((rr-.2)/.012,2.))*2.8*step(rr,1.);
+  // カメラ(真後ろ)は暗い円: 宝石の中に暗い影ができて、きらめきに濃淡が出る
+  vec2 q4=ang(d,vec3(0,.08,1));c*=.04+.96*smoothstep(.16,.3,length(q4));
+  // 小さなランプ: これがファイア(虹のきらめき)の元
+  for(int i=0;i<NL;i++){vec4 a=uL[i*2],b=uL[i*2+1];float x=acos(clamp(dot(d,a.xyz),-1.,1.));
+    c+=b.rgb*b.a*(exp(-pow(x/a.w,2.)*1.6)+.0025*exp(-x/(a.w*5.)));}
+  o=vec4(uEnc>.5?sqrt(c/32.):c,1.);
+}`;
+// 宝石と背景
+const GEM_FS=COMMON+`
+#define NP ${NP}
+#define NK ${GEM.NK}
+uniform vec2 uRes;uniform vec4 uPl[NP];uniform mat3 uW2G,uG2E;uniform sampler2D uEnv;uniform float uEnvEnc;
+uniform float uGain,uFlash,uReveal,uTime,uGemR;uniform int uBounces;uniform float uIor[NK];uniform vec3 uSw[NK];
+uniform vec3 uClock; // 時の角度, 分の角度, 分の光の強さ
+out vec4 o;
+vec3 envL(vec3 dg){vec3 d=uG2E*dg;vec2 uv=vec2(atan(d.x,d.z)/TAU+.5,acos(clamp(d.y,-1.,1.))/PI);
+  vec3 c=textureLod(uEnv,uv,0.).rgb;if(uEnvEnc>.5)c=c*c*32.;return c*uGain;}
+bool enter(vec3 ro,vec3 rd,out float t,out vec3 n){
+  float tn=-1e9,tf=1e9;n=vec3(0,1,0);
+  for(int i=0;i<NP;i++){vec4 P=uPl[i];float dn=dot(P.xyz,rd),ds=P.w-dot(P.xyz,ro);
+    if(abs(dn)<1e-7){if(ds<0.)return false;continue;}
+    float tt=ds/dn;if(dn<0.){if(tt>tn){tn=tt;n=P.xyz;}}else tf=min(tf,tt);}
+  t=tn;return tn<tf&&tn>0.;}
+float leave(vec3 p,vec3 d,out vec3 n){float t=1e9;n=vec3(0,1,0);
+  for(int i=0;i<NP;i++){vec4 P=uPl[i];float dn=dot(P.xyz,d);if(dn>1e-6){float tt=(P.w-dot(P.xyz,p))/dn;if(tt<t){t=tt;n=P.xyz;}}}
+  return max(t,0.);}
+float fres(float ci,float eta){float s2=eta*eta*(1.-ci*ci);if(s2>=1.)return 1.;float ct=sqrt(1.-s2);
+  float rs=(eta*ci-ct)/(eta*ci+ct),rp=(ci-eta*ct)/(ci+eta*ct);return .5*(rs*rs+rp*rp);}
+// 中から外へ出る光: 7色それぞれの屈折率で曲がる向きの景色を拾う(ここで虹に分かれる)
+vec3 outSpec(vec3 d,vec3 n){vec3 c=vec3(0);for(int k=0;k<NK;k++){vec3 r=refract(d,-n,uIor[k]);if(dot(r,r)>.5)c+=uSw[k]*envL(r);}return c;}
+vec3 gem(vec3 ro,vec3 rd,out float hitA){
+  hitA=0.;float b=dot(ro,rd),h=b*b-dot(ro,ro)+1.1025;if(h<0.)return vec3(0);
+  float t;vec3 n;if(!enter(ro,rd,t,n))return vec3(0);hitA=1.;
+  vec3 p=ro+rd*t;float ci=-dot(rd,n),F=fres(ci,1./2.42);
+  vec3 col=F*envL(reflect(rd,n));                 // 表面の映り込み
+  vec3 d=refract(rd,n,1./2.42);float thr=1.-F;p+=d*1e-4;
+  for(int i=0;i<4;i++){                            // 中で最大3回はね返る
+    vec3 m;p+=d*leave(p,d,m);float Fi=fres(dot(d,m),2.42);
+    if(Fi<1.)col+=thr*(1.-Fi)*outSpec(d,m);
+    if(i>=uBounces){col+=thr*Fi*envL(reflect(d,m))*.1;break;}
+    thr*=Fi;d=reflect(d,m);p+=d*1e-4;}
+  return col;}
+vec3 spec(float x){x=clamp(x,0.,1.);return vec3(exp(-pow((x-.92)/.16,2.))+.35*exp(-pow((x-.05)/.08,2.)),exp(-pow((x-.6)/.17,2.)),exp(-pow((x-.22)/.16,2.)));}
+// 宝石が闇に投げる虹(プリズムの光のように、内側が紫・外側が赤)
+vec3 thrown(vec2 q,float a,float R,float L,float W,float I){
+  vec2 u=vec2(sin(a),cos(a)),v=vec2(u.y,-u.x),dq=q-u*R;float r=dot(dq,u),s=dot(dq,v),x=r/L+.5;
+  float al=smoothstep(-.2,.15,x)*smoothstep(1.2,.85,x),ac=exp(-s*s/(W*W)*(1.+.6*abs(x-.5)));
+  float rr=dot(q,u),ss=dot(q,v),bw=.002+.012*clamp((rr-.3)/(R-.3),0.,1.);
+  float beam=smoothstep(.3,.36,rr)*smoothstep(R+.02,R-.03,rr)*exp(-ss*ss/(bw*bw))*step(0.,rr);
+  return (spec(x)*1.25+.08)*al*ac*I+vec3(.5,.6,1.)*exp(-dot(dq,dq)/(W*W*16.))*I*.07+spec(clamp((rr-.3)/(R-.3),0.,1.)*.6+.3)*beam*I*.035;}
+void main(){
+  float S=min(uRes.x,uRes.y);vec2 q=(gl_FragCoord.xy-.5*uRes)/S;
+  // 背景: 深い闇と、宝石のうしろのかすかな光
+  float r2=dot(q,q);
+  vec3 bg=vec3(.0012,.0014,.003)+vec3(.012,.014,.03)*exp(-r2/.08)*(.7+.6*uFlash)+vec3(.004,.003,.008)*exp(-r2/.4);
+  // 時計の目盛り(うすい12の点)と、時・分の虹
+  float Rm=.445,Rh=.385;
+  for(int i=0;i<12;i++){float a=float(i)*TAU/12.;vec2 c=vec2(sin(a),cos(a))*Rm;bg+=vec3(.55,.62,.85)*exp(-dot(q-c,q-c)/(1.2e-5))*.12*(i==0?1.8:1.);}
+  bg+=thrown(q,uClock.x,Rh,.08,.011,.55);
+  bg+=thrown(q,uClock.y,Rm,.11,.0065,uClock.z);
+  bg*=uReveal;
+  // 宝石
+  vec3 ro=uW2G*vec3(0,0,6.),rd=uW2G*normalize(vec3(q*(1./6.)/uGemR,-1.));
+  float hit;vec3 g=gem(ro,rd,hit);
+  vec3 col=mix(bg,g,hit);
+  o=vec4(enc(col),1.);
+}`;
+// 強い光だけ取り出して1/2に縮める
+const BRIGHT_FS=COMMON+`
+uniform sampler2D uT;uniform vec2 uPx;out vec4 o;
+void main(){vec2 uv=gl_FragCoord.xy*2.*uPx;vec3 c=vec3(0);
+  for(int i=0;i<4;i++){vec2 of=vec2(float(i&1),float(i>>1))-.5;c+=dec(texture(uT,uv+of*uPx).rgb);}
+  c*=.25;float l=dot(c,vec3(.3,.55,.15));c*=smoothstep(1.,3.6,l);o=vec4(enc(c),1.);}`;
+// ぼかし(にじみ)
+const BLUR_FS=COMMON+`
+uniform sampler2D uT;uniform vec2 uDir;out vec4 o;
+void main(){vec2 sz=vec2(textureSize(uT,0)),uv=gl_FragCoord.xy/sz;vec3 c=dec(texture(uT,uv).rgb)*.2;
+  for(int i=1;i<7;i++){float w=exp(-float(i*i)/14.)*.2;c+=w*(dec(texture(uT,uv+uDir*float(i)/sz).rgb)+dec(texture(uT,uv-uDir*float(i)/sz).rgb));}
+  o=vec4(enc(c*.82),1.);}`;
+// 四方に伸びる光芒
+const STAR_FS=COMMON+`
+uniform sampler2D uT;uniform float uLen;out vec4 o;
+void main(){vec2 sz=vec2(textureSize(uT,0)),uv=gl_FragCoord.xy/sz;vec3 c=vec3(0);
+  for(int a=0;a<4;a++){float an=float(a)*PI*.5+.12;vec2 dir=vec2(cos(an),sin(an))/sz*uLen;
+    for(int i=1;i<29;i++){float w=pow(.9,float(i));c+=w*dec(texture(uT,uv+dir*float(i)).rgb);}}
+  o=vec4(enc(c*.06),1.);}`;
+// 仕上げ: 足し合わせ、色の整え、止まった粒子、周辺減光
+const FINAL_FS=COMMON+`
+uniform sampler2D uS,uB,uR;uniform vec2 uRes;uniform float uTime,uReveal;out vec4 o;
+float grain(vec2 f){float T=uTime/8.,k=floor(T),e=smoothstep(0.,1.,fract(T));return mix(hash(f+k*17.13),hash(f+(k+1.)*17.13),e)-.5;}
+void main(){vec2 uv=gl_FragCoord.xy/uRes;
+  vec3 c=dec(texture(uS,uv).rgb)+dec(texture(uB,uv).rgb)*.55+dec(texture(uR,uv).rgb)*.8;
+  c*=.9;c=clamp((c*(2.51*c+.03))/(c*(2.43*c+.59)+.14),0.,1.);
+  c=pow(c,vec3(1./2.2));
+  vec2 v=uv-.5;c*=1.-.42*dot(v,v)*1.6;
+  float l=dot(c,vec3(.33));c+=grain(floor(gl_FragCoord.xy*.8))*(.022*(1.-l)+.008)*smoothstep(.0,.06,l+.02);
+  c+=(hash(gl_FragCoord.xy+fract(uTime))-.5)/255.;
+  o=vec4(max(c,0.)*min(1.,uReveal*1.5),1.);}`;
+/*FS-END*/
+
+/* ---------- WebGLの下ごしらえ ---------- */
+function sh(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);return s}
+function prog(fs){const p=gl.createProgram(),v=sh(gl.VERTEX_SHADER,VS),f=sh(gl.FRAGMENT_SHADER,fs);gl.attachShader(p,v);gl.attachShader(p,f);gl.linkProgram(p);p._s=[v,f];return p}
+function ready(p){return !parallel||gl.getProgramParameter(p,parallel.COMPLETION_STATUS_KHR)}
+function check(p){if(!gl.getProgramParameter(p,gl.LINK_STATUS)){const m=p._s.map(s=>gl.getShaderInfoLog(s)).join('\n')+gl.getProgramInfoLog(p);console.error(m);throw new Error(m)}
+  p.u={};const n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);for(let i=0;i<n;i++){const a=gl.getActiveUniform(p,i),nm=a.name.replace(/\[0\]$/,'');p.u[nm]=gl.getUniformLocation(p,a.name)}}
+const enc=floatRT?0:1;
+function rt(w,h){const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
+  if(floatRT)gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,w,h,0,gl.RGBA,gl.HALF_FLOAT,null);else gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  const f=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,f);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);
+  return{t,f,w,h}}
+function free(r){if(r){gl.deleteTexture(r.t);gl.deleteFramebuffer(r.f)}}
+function pass(p,target,w,h){gl.useProgram(p);gl.bindFramebuffer(gl.FRAMEBUFFER,target?target.f:null);gl.viewport(0,0,w,h);gl.uniform1f(p.u.uEnc,enc)}
+function tex(p,name,unit,t){gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,t);gl.uniform1i(p.u[name],unit)}
+gl.bindVertexArray(gl.createVertexArray());
+const draw3=()=>gl.drawArrays(gl.TRIANGLES,0,3);
+
+/* ---------- 時刻 ---------- */
+const t0=performance.now();let simBase=Date.now();
+const atQ=Q.get('at');if(atQ){const a=atQ.split(':').map(Number),d=new Date();d.setHours(a[0]||0,a[1]||0,a[2]||0,0);simBase=d.getTime()}
+const FAST=Q.get('fast')==='1'?10:1,SECQ=Q.has('sec')?+Q.get('sec'):null;
+function clock(){const ms=simBase+(performance.now()-t0)*FAST,d=new Date(ms);
+  let s=d.getSeconds()+d.getMilliseconds()/1000;if(SECQ!=null)s=SECQ;return{h:d.getHours(),m:d.getMinutes(),s}}
+
+/* ---------- 傾き ---------- */
+const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+const tilt={x:0,y:0},tgt={x:0,y:0};let tiltOn=false,gotOri=false,lastPtr=-99,tiltBtn=null;
+const TQ=Q.get('tilt');const tiltFix=TQ?TQ.split(',').map(Number):null;
+function onOri(e){if(!tiltOn||e.gamma==null)return;gotOri=true;tgt.x=clamp(e.gamma/30,-1.3,1.3);tgt.y=clamp((e.beta-45)/30,-1.3,1.3)}
+addEventListener('deviceorientation',onOri);
+function setTilt(on){tiltOn=on;if(tiltBtn)tiltBtn.classList.toggle('apk-on',on);
+  if(on){gotOri=false;showHint('傾けると、光の部屋が回ります',3500);setTimeout(()=>{if(tiltOn&&!gotOri){setTilt(false);showHint('この端末では傾きセンサーが使えないみたい',4500)}},2000)}}
+function toggleTilt(){
+  if(tiltOn){setTilt(false);showHint('傾き OFF',2000);return}
+  const D=window.DeviceOrientationEvent;if(!D){showHint('この端末では傾きセンサーが使えないみたい',4500);return}
+  if(typeof D.requestPermission==='function'){const no=()=>showHint('傾きが許可されなかった<br>設定で許可すると使える',5000);
+    D.requestPermission().then(r=>{if(r==='granted')setTilt(true);else no()}).catch(no)}
+  else setTilt(true)}
+canvas.addEventListener('pointermove',e=>{if(window.APKit&&APKit.isUI(e.clientX,e.clientY))return;if(tiltOn||e.pointerType==='touch'&&!e.buttons)return;
+  tgt.x=clamp((e.clientX/innerWidth-.5)*2.4,-1.2,1.2);tgt.y=clamp(-(e.clientY/innerHeight-.5)*2.4,-1.2,1.2);lastPtr=performance.now()/1000},{passive:true});
+let hintT=0;function showHint(h,ms){hint.innerHTML=h;hint.classList.add('on');clearTimeout(hintT);hintT=setTimeout(()=>hint.classList.remove('on'),ms||3000)}
+
+/* ---------- 回転の行列(列優先で渡す) ---------- */
+function mul(a,b){const r=new Array(9);for(let i=0;i<3;i++)for(let j=0;j<3;j++){let s=0;for(let k=0;k<3;k++)s+=a[i*3+k]*b[k*3+j];r[i*3+j]=s}return r} // 行優先
+const Rx=a=>{const c=Math.cos(a),s=Math.sin(a);return[1,0,0,0,c,-s,0,s,c]},Ry=a=>{const c=Math.cos(a),s=Math.sin(a);return[c,0,s,0,1,0,-s,0,c]};
+const T=m=>[m[0],m[3],m[6],m[1],m[4],m[7],m[2],m[5],m[8]];
+const colMajor=m=>new Float32Array(T(m));
+
+/* ---------- 状態 ---------- */
+let P={},envT=null,envW=2048,envH=1024,envFB=null,room=+(Q.get('room')||0),envRow=0,envBusy=true;
+let W=1,H=1,dpr=1,level=0,scene=null,qa=null,qb=null,qs=null;
+const LEVELS=[1,.84,.7,.58,.48];
+let bounces=Q.has('bounces')?clamp(+Q.get('bounces'),1,3):Q.get('lite')==='1'?1:3;
+const plArr=new Float32Array(PL.flat()),iorArr=new Float32Array(SP.ior),swArr=new Float32Array(SP.w.flat());
+
+function makeEnv(){
+  if(!envT){envT=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,envT);
+    if(floatRT)gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,envW,envH,0,gl.RGBA,gl.HALF_FLOAT,null);else gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,envW,envH,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.REPEAT);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    envFB=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,envFB);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,envT,0)}
+  const R=GEM.room(room),p=P.env;gl.useProgram(p);
+  gl.uniform4fv(p.u.uL,new Float32Array(R.L.flat()));
+  gl.uniform4f(p.u.uRoom,R.key[0],R.key[1],R.strips[0],R.strips[1]);
+  gl.uniform4f(p.u.uRoom2,R.tint,R.ring[0],R.ring[1],0);
+  envRow=0;envBusy=true}
+function envStep(rows){ // 少しずつ描く(固まらないように)
+  const p=P.env;gl.useProgram(p);gl.bindFramebuffer(gl.FRAMEBUFFER,envFB);gl.viewport(0,0,envW,envH);
+  gl.uniform1f(p.u.uEnc,enc);gl.uniform2f(p.u.uSize,envW,envH);
+  gl.enable(gl.SCISSOR_TEST);gl.scissor(0,envRow,envW,rows);draw3();gl.disable(gl.SCISSOR_TEST);
+  envRow+=rows;if(envRow>=envH)envBusy=false}
+
+function resize(){
+  dpr=Math.min(window.devicePixelRatio||1,2);W=innerWidth;H=innerHeight;
+  canvas.width=Math.round(W*dpr);canvas.height=Math.round(H*dpr);
+  rebuild()}
+function rebuild(){
+  const s=LEVELS[level],w=Math.max(4,Math.round(canvas.width*s)),h=Math.max(4,Math.round(canvas.height*s));
+  [scene,qa,qb,qs].forEach(free);
+  scene=rt(w,h);const qw=Math.max(2,w>>1),qh=Math.max(2,h>>1);qa=rt(qw,qh);qb=rt(qw,qh);qs=rt(qw,qh)}
+addEventListener('resize',()=>{if(P.gem)resize()});
+
+/* ---------- 1コマ ---------- */
+let revealAt=0,frameEMA=16,lastF=0,lastAdj=0,started=false;
+function render(nowMs){
+  const now=nowMs/1000,c=clock(),s=c.s;
+  // 秒: 1分で1回転。0秒で正面
+  const th=-s/60*Math.PI*2;
+  const G=mul(Ry(th),Rx(Math.PI/2-10*GEM.D)),W2G=T(G);
+  // 光源: 傾き / マウス / ひとりでにゆっくり
+  if(tiltFix){tgt.x=tiltFix[0];tgt.y=tiltFix[1]||0}
+  else if(!tiltOn&&now-lastPtr>3){tgt.x=Math.sin(now*.09)*.5;tgt.y=Math.sin(now*.067+1)*.3}
+  const dt=Math.min(.1,Math.max(0,now-(lastF||now))),k=tiltFix?1:1-Math.exp(-dt*6);tilt.x+=(tgt.x-tilt.x)*k;tilt.y+=(tgt.y-tilt.y)*k;
+  const E=mul(Ry(tilt.x*.75),Rx(-tilt.y*.5)),G2E=mul(E,G);
+  // 0秒の光: 59秒の終わりから満ちて、0秒で一番強く、数秒でおさまる
+  const flash=Math.exp(-s*1.1)+.6*Math.pow(clamp((s-57)/3,0,1),3);
+  // 分の虹は0秒からの1.4秒で次の分へ動く。時の虹は分に合わせて少しずつ
+  const e=Math.min(s/1.4,1),mDisp=c.m-1+e*e*(3-2*e);
+  const hA=((c.h%12)+mDisp/60)/12*Math.PI*2,mA=mDisp/60*Math.PI*2;
+  const reveal=clamp((now-revealAt)/3.2,0,1),rv=reveal*reveal*(3-2*reveal);
+
+  let p=P.gem;pass(p,scene,scene.w,scene.h);
+  gl.uniform2f(p.u.uRes,scene.w,scene.h);gl.uniform4fv(p.u.uPl,plArr);
+  gl.uniformMatrix3fv(p.u.uW2G,false,colMajor(W2G));gl.uniformMatrix3fv(p.u.uG2E,false,colMajor(G2E));
+  tex(p,'uEnv',0,envT);gl.uniform1f(p.u.uEnvEnc,enc);
+  gl.uniform1f(p.u.uGain,(1+.55*flash)*rv);gl.uniform1f(p.u.uFlash,flash);gl.uniform1f(p.u.uReveal,rv);gl.uniform1f(p.u.uTime,now);
+  gl.uniform1f(p.u.uGemR,.3);gl.uniform1i(p.u.uBounces,bounces);
+  gl.uniform1fv(p.u.uIor,iorArr);gl.uniform3fv(p.u.uSw,swArr);
+  gl.uniform3f(p.u.uClock,hA,mA,.9*(1+2.2*flash));
+  draw3();
+
+  p=P.bright;pass(p,qa,qa.w,qa.h);tex(p,'uT',0,scene.t);gl.uniform2f(p.u.uPx,1/scene.w,1/scene.h);draw3();
+  p=P.star;pass(p,qs,qs.w,qs.h);tex(p,'uT',0,qa.t);gl.uniform1f(p.u.uLen,(1.5+.6*flash)*Math.max(1,qa.h/500));draw3();
+  p=P.blur;pass(p,qb,qb.w,qb.h);tex(p,'uT',0,qa.t);gl.uniform2f(p.u.uDir,3.2,0);draw3();
+  pass(p,qa,qa.w,qa.h);tex(p,'uT',0,qb.t);gl.uniform2f(p.u.uDir,0,3.2);draw3();
+  p=P.fin;pass(p,null,canvas.width,canvas.height);tex(p,'uS',0,scene.t);tex(p,'uB',1,qa.t);tex(p,'uR',2,qs.t);
+  gl.uniform2f(p.u.uRes,canvas.width,canvas.height);gl.uniform1f(p.u.uTime,now);gl.uniform1f(p.u.uReveal,rv);draw3();
+
+  // コマの速さを見て、遅ければ解像度→反射の回数の順に下げる
+  if(lastF){const ms=(now-lastF)*1000;if(ms<200)frameEMA+=(ms-frameEMA)*.06}
+  lastF=now;
+  if(reveal>=1&&now-lastAdj>2.5&&!Q.has('bounces')&&!Q.has('lite')){
+    if(frameEMA>27){if(level<LEVELS.length-1){level++;rebuild()}else if(bounces>1)bounces--;lastAdj=now;frameEMA=20}
+    else if(frameEMA<13&&level>0){level--;rebuild();lastAdj=now+6;frameEMA=16}
+  }
+}
+
+/* ---------- 読み込み: シェーダーを用意 → 光の部屋を描く → 映す ---------- */
+let stage=0;
+function boot(){
+  try{
+    if(stage===0){P.env=prog(ENV_FS);P.gem=prog(GEM_FS);P.bright=prog(BRIGHT_FS);P.blur=prog(BLUR_FS);P.star=prog(STAR_FS);P.fin=prog(FINAL_FS);stage=1;barEl.style.width='10%'}
+    else if(stage===1){if(Object.values(P).every(ready)){Object.values(P).forEach(check);stage=2;barEl.style.width='30%'}}
+    else if(stage===2){makeEnv();stage=3}
+    else if(stage===3){envStep(64);barEl.style.width=(30+60*envRow/envH)+'%';if(!envBusy)stage=4}
+    else if(stage===4){resize();render(performance.now());gl.finish();barEl.style.width='100%';stage=5}
+    else if(stage===5){loadEl.classList.add('off');revealAt=performance.now()/1000;started=true;
+      setTimeout(()=>showHint(matchMedia('(pointer:coarse)').matches?'傾きボタンで、光源を手で動かせます':'マウスで、光源を動かせます',5000),3600);
+      requestAnimationFrame(loop);return}
+  }catch(err){errEl.textContent='描画の準備に失敗しました';errEl.style.display='block';console.error(err);return}
+  requestAnimationFrame(boot)}
+function loop(t){
+  if(envBusy){envStep(128)}   // ✦の作り直し中も、映しながら少しずつ描く
+  render(t);requestAnimationFrame(loop)}
+function mutate(){room=(room+1+Math.floor(Math.random()*997))%100000;makeEnv();showHint('光の部屋を作り直しました',2200)}
+function reset(){room=+(Q.get('room')||0);makeEnv()}
+window.__gem={render,clock,get ready(){return started&&!envBusy}};
+
+APKit.init({canvas:canvas,gifName:'gem-clock',clockFormat:'spec',dock:true,autoHide:true,fullscreenButton:false,buttons:[
+  {label:'✦',name:'mutate',onClick:mutate},
+  {label:'↻',name:'reset',onClick:reset},
+  {label:'<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="8.5" y="3" width="7" height="18" rx="2"/><path d="M4.5 9c-1 2-1 4 0 6M19.5 9c1 2 1 4 0 6"/></svg>',name:'tilt',onClick:toggleTilt}
+]});
+tiltBtn=document.querySelector('.apk-btn[aria-label="tilt"]');
+requestAnimationFrame(boot);
+})();
+</script>
+</body>
+</html>
