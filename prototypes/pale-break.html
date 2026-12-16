@@ -2,14 +2,18 @@
 <!-- PALE BREAK — クロちゃん(Claude)作の試作。2026/12/16 おっちゃん依頼「何か作って」(marioecg氏の、淡い地に縁だけ虹色のレンズの動画が参考。形は借りず、良さだけもらう) -->
 <!-- 世界の法則: この海の水は色のないガラス。光は縁でしか色に分かれない。だから虹は、波の縁としぶきの細い所にだけ出る -->
 <!-- 時計: 波は20秒ごとに砕ける。3本に1本(毎分0秒)は大きく深く巻く波、5分に1度(毎5分0秒)はさらに大きな波。
-     それ以外の波は1本ずつ高さと巻き方が違い、深く巻いてトンネルになる波もあれば、頂上だけ白く崩れる浅い波もある(2026/12/16 おっちゃん「同じ動きだけなの？」)。
-     巻いた波は着水した所から泡が広がり、数秒かけて岸の方へ流れながら消える。奥の小さな波は40秒ごと。
-     空気の色は3分ごとに次の色へ移り、カメラは2分40秒かけて波の横⇄斜め前を回り込む。崩れは波の肩の方へ数秒かけて走る。
+     それ以外の波は1本ずつ高さと巻き方が違い、深く巻いてトンネルになる波もあれば、頂上だけ白く崩れる浅い波もある。
+     崩れは波の肩の方へ走り、着水した所から泡ともやが上がって岸へ流れる。奥の小さな波は40秒ごと。
+     空気の色は3分ごとに次の色へ移り、カメラは2分40秒かけて波の肩の先(トンネルをのぞく)⇄斜め前をゆっくり回り込む。
+     偶数分の0秒の大波と5分ごとの大波では、着水の約10秒前にトンネルの中へ入り、波と一緒に横へ進んで出口を見る。崩れが追いつく前に肩から外へ抜ける。
      ✦=空気の色を1つ先へ(ラベンダー/桃/薄荷/真珠)。
-     描き方: 海をレイマーチ(波の本体=高さの場+うねり、巻き上がる唇=円弧の管、しぶき=小さな玉)。細かいさざ波は面の向きだけに足す。
-     ガラスの中は屈折して通り抜け、出口で赤・緑・青を少しずつ違う角度に曲げる(分散)。底は砂紋の砂と光の網。泡=細かい泡で白く濁った水。
-     ぼかしは使わない(2026/12/16 おっちゃん「ぼかしいらない」「重くて良いからもっとリアルに」)。重ければ解像度を自動で下げる。
-     確認用: ?fast=1 で5秒ごとに波。?ph=0.84 で位相を固定、?wave=15 で波の番号を固定(15=5分に1度の大波)。WebGL2・音なし・Wake Lock・録画用にpreserveDrawingBuffer -->
+     描き方(2026/12/16 作り直し。おっちゃん「波がいまいちなのかなー」): 波の断面は一本の曲線(円弧をなめらかにつないだもの)。
+     前の谷 → えぐれて立ち上がる前の面 → 頂上 → 前に飛び出して巻く唇。唇は曲線の外側にだけ厚みを持つ膜で、根元から先へ薄くなり、着水の瞬間に先が水面に届く。
+     しぶきは唇の膜がちぎれた筋が、粒にくずれていく。巻いた波は着水のあと白く崩れる。
+     ガラスの中は屈折して通り抜け、唇を抜けた光はトンネルの中を進んで奥の面まで届く。色に分かれるのは縁と薄い所だけ。厚いガラスほど奥の色に沈む。
+     ぼかしは使わない(おっちゃん「ぼかしいらない」)。重ければ解像度を自動で下げる。
+     確認用: ?fast=1 で5秒ごとに波。?ph=0.84 で位相を固定、?wave=15 で波の番号を固定(15=5分に1度の大波)。
+     ?cam=tube でトンネルの中を繰り返し見る(?cam=tube&ph=0.6 で中の位置を固定、0.44〜0.96)。WebGL2・音なし・Wake Lock・録画用にpreserveDrawingBuffer -->
 <html lang="ja">
 <head>
 <meta charset="utf-8">
@@ -38,16 +42,17 @@ var gl=cv.getContext('webgl2',{preserveDrawingBuffer:true,antialias:false,alpha:
 if(!gl){showHint('この端末では表示できないみたい(WebGL2が必要)',1e9);return;}
 
 var H=2.6;   // 基準の波の高さ
-var CAM=[14,1.5,1.2],TGT=[0,1.2,-.6];   // 波の肩の横から、巻いたトンネルの奥をのぞく向き
+var CAM=[14,2.2,1.2],TGT=[0,1.3,1];   // 波の肩の横から、巻いたトンネルの奥をのぞく向き
 
 var VS='#version 300 es\nin vec2 a;out vec2 v;void main(){v=a*.5+.5;gl_Position=vec4(a,0.,1.);}';
 
 var FS=`#version 300 es
 precision highp float;
 in vec2 v;out vec4 o;
-uniform vec2 uRes;uniform float uT,uW,uH,uSpray,uFixIdx;
-uniform vec3 uCam,uTgt,uSky,uHor,uFloor,uSun;
+uniform vec2 uRes;uniform float uT,uW,uH,uFixIdx,uPer,uFade,uFov;
+uniform vec3 uCam,uTgt,uSky,uHor,uZen,uFloor,uSun;
 #define FLOOR -1.9
+#define KX .012
 float smin(float a,float b,float k){float h=clamp(.5+.5*(b-a)/k,0.,1.);return mix(b,a,h)-k*h*(1.-h);}
 vec3 hash3(float n){return fract(sin(vec3(n,n+17.31,n+41.7))*vec3(43758.5453,22578.145,19642.349));}
 float hash12(vec2 p){vec3 p3=fract(vec3(p.xyx)*.1031);p3+=dot(p3,p3.yzx+33.33);return fract((p3.x+p3.y)*p3.z);}
@@ -64,6 +69,7 @@ vec4 wp(float idx){
   if(mod(idx,15.)<.5)P=vec4(1.32,3.,.44,.74);       // 5分に1度: さらに大きな波
   return P;
 }
+float shoulder(float x){return smoothstep(15.,7.,x)*smoothstep(-58.,-40.,x);}   // 波には端(肩)がある
 // 海のうねり(形)
 float swell(vec3 p){
   return .06*sin(dot(p.xz,vec2(.35,.94))*1.1-uT*1.2)+.04*sin(dot(p.xz,vec2(-.6,.8))*1.7-uT*1.6)
@@ -79,110 +85,198 @@ vec2 fineSlope(vec2 q){
   }
   return g;
 }
-void wave(vec3 p,float t,float Hh,vec4 P,float z0,float z1,inout float h,inout float lip){
-  Hh*=smoothstep(9.,3.5,p.x)*smoothstep(-30.,-16.,p.x);   // 波には端(肩)がある。手前は平らな海
+// 波の断面(z-y)は一本の曲線: 前の谷 → えぐれて立ち上がる前の面 → 頂上 → 前に飛び出して巻く唇(根元から先へ薄くなる膜)
+// face=前の面の符号付き距離(水の側が負) lip=唇の膜までの距離 tip=唇の先 S=前の面の根元
+// 曲線は円弧をなめらかにつないで作る(折れ目が出ない)
+vec2 arcD(float a,float b){float d=b-a;return abs(d)<1e-3?vec2(cos(a),sin(a)):vec2(sin(b)-sin(a),cos(a)-cos(b))/d;}   // 弧の長さ1あたりの移動
+vec2 rot2(vec2 v,float a){float c=cos(a),s=sin(a);return vec2(c*v.x-s*v.y,s*v.x+c*v.y);}
+// 円弧(始点P0・向きa・曲がりdA・長さl)までの距離。x=距離 y=弧に沿った位置0..1 z=進む向きの左なら-1
+vec3 arcDist(vec2 q,vec2 P0,float a,float dA,float l){
+  vec2 tg=vec2(cos(a),sin(a)),pq=q-P0;
+  if(abs(dA)<.02){vec2 ba=tg*l;float h=clamp(dot(pq,ba)/(l*l),0.,1.);return vec3(length(pq-ba*h),h,(ba.x*pq.y-ba.y*pq.x)>0.?-1.:1.);}
+  float R=l/dA;
+  vec2 Cn=P0+vec2(-tg.y,tg.x)*R,r0=P0-Cn,v=q-Cn;
+  float phi=atan(r0.x*v.y-r0.y*v.x,dot(r0,v))*sign(dA),h=phi/abs(dA);
+  if(h>=0.&&h<=1.){float lv=length(v);return vec3(abs(lv-abs(R)),h,((dA>0.)==(lv<abs(R)))?-1.:1.);}
+  vec2 P1=Cn+rot2(r0,dA),t1=vec2(cos(a+dA),sin(a+dA)),q1=q-P1;
+  float d0=length(pq),d1=length(q1);
+  return d0<d1?vec3(d0,0.,(tg.x*pq.y-tg.y*pq.x)>0.?-1.:1.):vec3(d1,1.,(t1.x*q1.y-t1.y*q1.x)>0.?-1.:1.);
+}
+// 波の断面(z-y)は一本の曲線: 前の谷 → えぐれて立ち上がる前の面 → 頂上 → 前に飛び出して巻く唇(根元から先へ薄くなる膜)
+// face=前の面の符号付き距離(水の側が負) lip=唇の膜までの距離 tip=唇の先 S=前の面の根元
+void section(vec2 q,float t,float A,vec4 P,float zc,float s,out float face,out float lip,out vec2 tip,out vec2 S){
+  float steep=smoothstep(.22,.72,t),thr=smoothstep(.58,.86,t);
+  float deep=clamp((P.y-1.1)/1.8,0.,1.);
+  float a0=mix(2.62,2.4,steep),a1=mix(2.45,mix(1.2,.6,deep)*mix(1.,1.12,1.-P.w),steep);
+  float y0=-.1*A,yT=.9*A;
+  // 前の面: 3つの弧。上ほど強く曲がる(えぐれた面)
+  float fa=a0,fb=mix(a0,a1,.2),fc2=mix(a0,a1,.5);
+  vec2 m=arcD(fa,fb)+arcD(fb,fc2)+arcD(fc2,a1);
+  float fl=(yT-y0)/m.y;
+  S=vec2(zc-m.x*fl,y0);
+  vec2 ext=S-vec2(cos(a0),sin(a0))*max(A,.4)*2.;
+  vec3 r=arcDist(q,ext,a0,0.,max(A,.4)*2.),r2;
+  vec2 P0=S;
+  r2=arcDist(q,P0,fa,fb-fa,fl);if(r2.x<r.x)r=r2;P0+=arcD(fa,fb)*fl;
+  r2=arcDist(q,P0,fb,fc2-fb,fl);if(r2.x<r.x)r=r2;P0+=arcD(fb,fc2)*fl;
+  r2=arcDist(q,P0,fc2,a1-fc2,fl);if(r2.x<r.x)r=r2;P0+=arcD(fc2,a1)*fl;
+  face=r.x*r.z;
+  // 唇: 頂上からそのまま続き、先へ行くほど強く巻く(4つの弧)。着水の瞬間(位相0.86)に先が水面に届く長さにする
+  float C=thr*P.y*1.18+.7*smoothstep(.86,1.,t);
+  float b0=a1,b1=a1-C*.13,b2=a1-C*.33,b3=a1-C*.62,b4=a1-C;
+  vec2 lm=arcD(b0,b1)+arcD(b1,b2)+arcD(b2,b3)+arcD(b3,b4);
+  float yt=mix(yT,-.06*A,thr);
+  float cap=A*mix(.45,2.3,deep)*thr*P.z/.4+.02*A;
+  float L=lm.y<-.32?min((yt-yT)/lm.y*4.,cap):cap;
+  float ll=L*.25,th0=.09*A,th1=.008+.006*s;
+  #define TH(f) mix(th0,th1,pow(f,.75))
+  // 唇の膜は曲線の外側(背中側)にだけ厚みを持つ: 前の面がそのまま唇の内側(トンネルの天井)へつながる
+  vec3 k;float sd;
+  k=arcDist(q,P0,b0,b1-b0,ll);sd=k.x*k.z;float th=mix(TH(0.),TH(.25),k.y);lip=abs(sd+th)-th;P0+=arcD(b0,b1)*ll;
+  k=arcDist(q,P0,b1,b2-b1,ll);sd=k.x*k.z;th=mix(TH(.25),TH(.5),k.y);lip=min(lip,abs(sd+th)-th);P0+=arcD(b1,b2)*ll;
+  k=arcDist(q,P0,b2,b3-b2,ll);sd=k.x*k.z;th=mix(TH(.5),TH(.75),k.y);lip=min(lip,abs(sd+th)-th);P0+=arcD(b2,b3)*ll;
+  k=arcDist(q,P0,b3,b4-b3,ll);sd=k.x*k.z;th=mix(TH(.75),TH(1.),k.y);lip=min(lip,abs(sd+th)-th);P0+=arcD(b3,b4)*ll;
+  tip=P0;
+}
+void wave(vec3 p,float t,float Hh,vec4 P,inout float sea,inout float body,inout float lip){
+  Hh*=shoulder(p.x);
   if(Hh<.02)return;
-  float zc=mix(z0,z1,t);
-  float Am=Hh*smoothstep(0.,.62,t);
-  float A=Am*(1.-smoothstep(.86,1.,t));
-  float c=smoothstep(.52,.86,t);
+  float zc=mix(-3.5,2.,t);
+  float A=Hh*smoothstep(0.,.62,t)*(1.-smoothstep(.87,.97,t));
   float s=Hh/2.6;
-  float dz=p.z-zc;
-  float w=dz>0.?mix(1.7,.85*P.w/.8,c)*s:2.3*s;
+  float wb=2.5*s*mix(1.1,.8,smoothstep(.22,.72,t));
+  float u=p.z-zc;
+  // 波から遠い所は箱までの距離で済ませる(軽くする)
+  float bx=max(max(-3.2*wb-u,u-(2.8*Hh+1.5)),p.y-(1.25*Hh+.3));
+  if(bx>.3){body=min(body,bx);return;}
+  float fc,lp;vec2 tip,S;
+  section(vec2(p.z,p.y),t,A,P,zc,s,fc,lp,tip,S);
+  float yT=.9*A;
+  float hb=yT*exp(-pow(min(u,0.)/wb,2.));
+  sea-=.1*A*exp(-pow((p.z-S.x-.4*s)/(1.5*s),2.));   // 前の谷(水が吸い上げられる)
+  float lk=mix(.5,.9,smoothstep(10.,6.,p.x));   // 肩(大きさが横に変わる所)は距離を控えめに(膜の取りこぼし防止)
+  body=min(body,max(fc*lk,(p.y-sea-hb)*.5));
+  lip=min(lip,lp*lk);
+}
+// 奥の小さな波(巻かない)
+void smallWave(vec3 p,float t,inout float h){
+  float Hh=uH*.58*shoulder(p.x);
+  if(Hh<.02)return;
+  float zc=mix(-12.,-7.5,t),s=Hh/2.6;
+  float A=Hh*smoothstep(0.,.62,t)*(1.-smoothstep(.8,1.,t));
+  float dz=p.z-zc,w=dz>0.?1.1*s:2.3*s;
   h+=A*exp(-dz*dz/(w*w));
-  h-=.12*A*exp(-pow((dz+2.4*s)/(1.2*s),2.));   // 波の前の谷(引き波)
-  float R=P.z*Am*(1.+.07*sin(p.x*.8+t*6.)+.04*sin(p.x*2.3-t*9.));
-  float g=smoothstep(.42,.6,t)*(1.-.85*smoothstep(.86,.98,t));
-  if(g<.001||R<.05)return;
-  vec2 C=vec2(zc+.9*R,A-R);
-  vec2 q=vec2(p.z,p.y)-C;
-  float phi=atan(q.x,q.y);
-  float sw=c*P.y;
-  float th0=R*.34*g,th1=R*.05*g;
-  float d;
-  if(phi>=-.9&&phi<=sw){
-    float f=(phi+.9)/(sw+.9);
-    d=abs(length(q)-R)-mix(th0,th1,f*f);
-  }else{
-    vec2 e0=R*vec2(sin(-.9),cos(-.9)),e1=R*vec2(sin(sw),cos(sw));
-    d=min(length(q-e0)-th0,length(q-e1)-th1);
-  }
-  lip=min(lip,d);
 }
-vec2 tipOf(vec4 P){ // 唇の先が着く所(z,y)
-  float Hh=uH*P.x,R=P.z*Hh;
-  return vec2(mix(-3.5,2.,.86)+.9*R+R*sin(P.y),Hh-R+R*cos(P.y));
-}
+vec2 gTip[3];float gBase;   // 波ごとの「唇の先が着く所」(高さで割った値)。画素ごとに最初に1度だけ計算
+vec2 tipRel(float idx){return gTip[int(clamp(idx-gBase,0.,2.))];}
+float capsule(vec3 p,vec3 a,vec3 b,float r){vec3 pa=p-a,ba=b-a;float h=clamp(dot(pa,ba)/dot(ba,ba),0.,1.);return length(pa-ba*h)-r;}
+// しぶき: 唇の膜がちぎれて筋になり、筋が粒にくずれる
 float spray(vec3 p){
-  float cell=.32,id=floor(p.x/cell),d=1e3;
+  float cell=.3,id=floor(p.x/cell),d=1e3;
   for(int k=-1;k<=1;k++){
     float i=id+float(k);
     float cx=(i+.5)*cell;
-    if(cx>4.8)continue;
-    float wl=uW-cx*.012;
-    float tl=fract(wl);vec4 P=wp(floor(wl));
-    vec2 tip=tipOf(P);
-    vec3 hs=hash3(i+floor(wl)*7.);
-    float big=P.y>2.3?1.:.45;   // 深く巻いた波ほど派手に跳ねる
-    float ts=(tl-.86)*20.-hs.z*.5;
-    if(ts>0.&&ts<3.){
-      float vz=(1.+1.8*hs.y)*big+.3,vy=(1.5+2.8*hs.x)*big*P.x;
-      vec3 c=vec3(cx+(hs.x-.5)*cell*.8,tip.y+vy*ts-1.5*ts*ts,tip.x+vz*ts);
-      float r=(.03+.07*hs.y)*(1.-smoothstep(1.6,3.,ts));
-      d=min(d,length(p-c)-r);
-      vec3 c2=c+vec3((hs.y-.5)*.3,-.25*hs.z,.3*hs.x);
-      d=min(d,length(p-c2)-r*.55);
-      vec3 c3=c+vec3((hs.z-.5)*.25,.18*hs.y,-.2*hs.z);
-      d=min(d,length(p-c3)-r*.4);
+    float wl=uW-cx*KX,tl=fract(wl),idx=floor(wl);
+    vec4 P=wp(idx);
+    float Hh=uH*P.x*shoulder(cx);
+    if(Hh<.4)continue;
+    for(int e=0;e<2;e++){
+      vec3 hs=hash3(i*1.73+idx*7.1+float(e)*31.7);
+      float ts=(tl-.86)*uPer-hs.z*.5-float(e)*.25;
+      if(ts<=0.||ts>=2.6)continue;
+      vec2 tip=vec2(mix(-3.5,2.,.86),0.)+tipRel(idx)*Hh;
+      float big=mix(.45,1.,clamp((P.y-1.1)/1.8,0.,1.))*Hh/2.6;
+      float vz=(1.+2.2*hs.y)*big+.4,vy=(1.8+3.2*hs.x)*big;
+      vec3 c=vec3(cx+(hs.x-.5)*cell*.9,tip.y+vy*ts-2.4*ts*ts,tip.x-.1+vz*ts);
+      vec3 vel=normalize(vec3((hs.z-.5)*.4,vy-4.8*ts,vz));
+      float br=smoothstep(.2,.75,ts);   // 0=膜がちぎれた筋 1=粒
+      float r=(.014+.026*hs.y)*(1.-smoothstep(1.7,2.6,ts));
+      if(br<.99)d=min(d,capsule(p,c,c-vel*(.5+.4*hs.x)*(1.-br),r*(1.-.3*br)));
+      if(br>.01){
+        for(int j=0;j<3;j++){
+          float fj=float(j);
+          vec3 cj=c-vel*(.17*fj+.04)*(1.+.6*hs.x)+vec3(0.,(hs.y-.5)*.06*fj,(hs.x-.5)*.06*fj);
+          d=min(d,length(p-cj)-r*(.95-.22*fj)*br);
+        }
+      }
     }
   }
   return d;
 }
 float map(vec3 p){
-  if(p.y>uH*1.5+.4)return p.y-uH*1.5;
+  if(p.y>uH*1.9+.4)return p.y-uH*1.9;
   float h=swell(p);
-  if(p.x>9.2)return (p.y-h)*mix(.36,.7,smoothstep(9.2,11.,p.x));   // 境目でつながるように
-  float lip=1e3;
-  float wl=uW-p.x*.012;
-  wave(p,fract(wl),uH*wp(floor(wl)).x,wp(floor(wl)),-3.5,2.,h,lip);
-  if(p.z<-3.)wave(p,fract(uW*.5+.25-p.x*.009),uH*.58,vec4(.58,2.2,.36,.9),-12.,-7.5,h,lip);
-  float d=smin((p.y-h)*.36,lip,.22);
-  if(uSpray>.5&&p.z>.3&&p.y<uH*1.4)d=min(d,spray(p));
+  if(p.x>18.2)return (p.y-h)*mix(.45,.7,smoothstep(18.2,20.,p.x));   // 境目でつながるように
+  float body=1e3,lip=1e3;
+  float wl=uW-p.x*KX;
+  wave(p,fract(wl),uH*wp(floor(wl)).x,wp(floor(wl)),h,body,lip);
+  if(p.z<-3.)smallWave(p,fract(uW*.5+.25-p.x*.009),h);
+  float d=smin((p.y-h)*.45,smin(body,lip,.12*uH/2.6),.22);
+  if(p.z>-1.&&p.y<uH*2.2)d=min(d,spray(p));
   return d;
 }
 vec3 nrm(vec3 p){vec2 e=vec2(.002,-.002);
   return normalize(e.xyy*map(p+e.xyy)+e.yyx*map(p+e.yyx)+e.yxy*map(p+e.yxy)+e.xxx*map(p+e.xxx));}
 // 泡(細かい泡で白く濁った水)
 float foamAt(vec3 p){
-  if(p.x>9.)return 0.;
-  float wl=uW-p.x*.012;
-  float since=fract(wl-.86)*20.;              // 直前の着水からの秒
+  if(p.x>18.)return 0.;
+  float wl=uW-p.x*KX;
+  float since=fract(wl-.86)*uPer;              // 直前の着水からの秒
   float il=floor(wl-.86);vec4 P=wp(il);
+  float Hh=uH*P.x*shoulder(p.x);
   float m=0.;
-  if(P.y>1.9){                                // 巻いて着水した波: 着いた所から岸へ広がる
-    vec2 tip=tipOf(P);
-    float cz=tip.x-.2+.38*since,wd=.5+.2*since;
-    m=exp(-pow((p.z-cz)/wd,2.))*exp(-since*.2)*smoothstep(8.5,5.,p.x)*smoothstep(.75,.15,p.y-swell(p));   // 水面の高さだけ
+  if(P.y>1.9&&Hh>.1){                          // 巻いて着水した波: 着いた所から岸へ広がる
+    vec2 tip=vec2(mix(-3.5,2.,.86),0.)+tipRel(il)*Hh;
+    float cz=tip.x-.5+.38*since,wd=.6+.22*since;
+    m=exp(-pow((p.z-cz)/wd,2.))*exp(-since*.2)*smoothstep(.85,.15,p.y-swell(p));
     float n=fbm(vec2(p.x*1.7+il*3.1,p.z*2.4-since*.4));
-    m=smoothstep(.32,.8,m*(.55+.9*n));
+    m=smoothstep(.32,.8,m*(.55+.9*n))*smoothstep(0.,.25,since);
   }
   float tl=fract(wl);vec4 Pq=wp(floor(wl));
+  if(Pq.y>1.9){                               // 着水のあと: 巻いた波の残りは白く崩れていく
+    float Hq=uH*Pq.x*shoulder(p.x);
+    float zq=mix(-3.5,2.,tl);
+    float cl=smoothstep(-.5,.8,p.z-zq)*smoothstep(.862,.9,tl)*smoothstep(.02*Hq,.2*Hq,p.y-swell(p)+.25*Hq*(1.-smoothstep(.9,1.,tl)));
+    float n=fbm(vec2(p.x*1.3+p.y*.7,p.z*1.6+p.y*1.1)+uT*.25);
+    m=max(m,smoothstep(.2,.6,cl*(.45+n)));
+  }
   if(Pq.y<1.9){                               // 浅い波: 頂上だけ白く崩れる
-    float Hh=uH*Pq.x,zc=mix(-3.5,2.,tl);
-    float A=Hh*smoothstep(0.,.62,tl)*(1.-smoothstep(.86,1.,tl));
-    float cr=smoothstep(.6,.78,tl)*(1.-smoothstep(.93,1.,tl))*exp(-pow((p.z-zc-.35)/.55,2.))*smoothstep(A*.5,A*.92,p.y)*smoothstep(8.5,5.,p.x);
+    float Hq=uH*Pq.x*shoulder(p.x),zc=mix(-3.5,2.,tl);
+    float A=Hq*smoothstep(0.,.62,tl)*(1.-smoothstep(.86,1.,tl));
+    float cr=smoothstep(.62,.8,tl)*(1.-smoothstep(.93,1.,tl))*exp(-pow((p.z-zc-.2)/(.35+.35*A/2.6),2.))*smoothstep(A*.55,A*.9,p.y);
     m=max(m,smoothstep(.3,.75,cr*(.45+fbm(vec2(p.x*2.2,p.y*3.+p.z)+uT*.9))));
   }
   return m;
 }
+// もや: 着水点から細かい水煙が上がり、岸の方へ流れて消える
+float mist(vec3 ro,vec3 rd,float tmax){
+  tmax=min(tmax,34.);
+  float acc=0.,st=tmax/8.;
+  for(int i=0;i<8;i++){
+    vec3 p=ro+rd*(float(i)+.5)*st;
+    if(p.x>17.||p.y<-.2)continue;
+    float wl=uW-p.x*KX,since=fract(wl-.86)*uPer,il=floor(wl-.86);
+    vec4 P=wp(il);float Hh=uH*P.x*shoulder(p.x);
+    if(Hh<.3)continue;
+    vec2 tip=vec2(mix(-3.5,2.,.86),0.)+tipRel(il)*Hh;
+    float m=exp(-since*.32)*smoothstep(0.,.5,since);
+    float dz=(p.z-tip.x-.25*since)/(.6+.3*since),dy=(p.y-.15*Hh-.12*since)/(.35*Hh+.2+.1*since);
+    acc+=m*exp(-dz*dz-dy*dy)*(.4+vnoise(vec2(p.x*1.1,p.z*1.4-uT*.4)+p.y))*Hh/2.6;
+  }
+  return 1.-exp(-acc*st*.22);
+}
 vec3 sky(vec3 d){
   float y=max(d.y,0.);
-  vec3 c=mix(uHor,uSky,pow(y,.55));
-  vec2 cu=d.xz/(y+.12);
-  float cl=fbm(cu*.9+vec2(uT*.006,0.));
-  c=mix(c,uHor*1.015,smoothstep(.5,.8,cl)*.28*smoothstep(0.,.25,y));   // 薄い雲
+  vec3 c=mix(uHor,uSky,smoothstep(0.,.16,y));
+  c=mix(c,uZen,smoothstep(.06,.55,y));   // 上ほど少し濃い色
+  // 薄い雲: 明るい上面と、少し影になった下側
+  vec2 cu=d.xz/(y+.1);
+  float cl=fbm(cu*.32+vec2(uT*.008,0.)),cl2=fbm(cu*.32+vec2(uT*.008+.06,-.05));
+  float cm=smoothstep(.42,.72,cl)*smoothstep(.01,.1,y)*(1.-smoothstep(.45,.85,y));
+  vec3 cc=mix(mix(uHor,vec3(1.),.6),mix(uSky,uZen,.35),smoothstep(-.02,.08,cl2-cl)*.8);
+  c=mix(c,cc,cm*.75);
   float s=max(dot(d,uSun),0.);
-  c+=vec3(1.,.97,.92)*(pow(s,5.)*.035+pow(s,40.)*.15+pow(s,700.)*.6);
+  c+=vec3(1.,.97,.92)*(pow(s,6.)*.03+pow(s,300.)*.06+pow(s,3000.)*.5);
   return c;
 }
 float caus(vec2 q){
@@ -195,10 +289,11 @@ float caus(vec2 q){
   }
   return c;
 }
+vec3 deepCol(){return mix(uZen,uFloor,.3)*.66;}
 vec3 floorCol(vec2 q,float dist){
   float rip=.5+.5*sin(q.x*3.4+q.y*.8+2.*vnoise(q*.7));   // 砂紋
-  vec3 c=uFloor*(.74+.07*rip+.05*vnoise(q*9.))+vec3(1.,.99,.97)*.15*caus(q);
-  return mix(c,uHor,1.-exp(-dist*.028));
+  vec3 c=uFloor*(.7+.07*rip+.05*vnoise(q*9.))+vec3(1.,.99,.97)*.15*caus(q);
+  return mix(c,deepCol(),1.-exp(-dist*.06));   // 水が厚いほど深い色に沈む
 }
 vec3 env(vec3 o,vec3 d){
   if(d.y>=0.)return sky(d);
@@ -207,10 +302,27 @@ vec3 env(vec3 o,vec3 d){
     vec3 tr=refract(d,vec3(0.,1.,0.),1./1.33);
     float k1=(FLOOR-hp.y)/min(tr.y,-.002);
     float F=.02+.98*pow(1.-min(-d.y,1.),5.);
-    return mix(floorCol((hp+tr*k1).xz,k0+k1),sky(reflect(d,vec3(0.,1.,0.))),F);
+    return mix(mix(floorCol((hp+tr*k1).xz,k1),uHor,1.-exp(-k0*.02)),sky(reflect(d,vec3(0.,1.,0.))),F);
   }
   float k=(FLOOR-o.y)/d.y;
   return floorCol((o+d*k).xz,k);
+}
+// 膜を抜けた光の先: トンネルの中の空気を進み、奥の前の面(厚いガラス)に当たればその色
+vec3 through(vec3 q,vec3 d){
+  float s=.04;
+  for(int i=0;i<36;i++){
+    float m=map(q+d*s);
+    if(m<.004){
+      vec3 h=q+d*s,n=nrm(h);
+      float F=.03+.97*pow(1.-max(dot(n,-d),0.),4.);
+      vec3 ri=refract(d,n,1./1.33);
+      vec3 tc=dot(ri,ri)>.01?mix(env(h,ri),deepCol(),.5):deepCol();
+      vec3 c=mix(tc,sky(reflect(d,n)),F);
+      return mix(c,mix(vec3(1.),uHor,.15),foamAt(h)*.9);
+    }
+    s+=max(m,.02);if(s>14.)break;
+  }
+  return env(q,d);
 }
 vec3 spec(float h){return .5+.5*cos(6.2832*(h+vec3(0.,.33,.67)));}
 vec3 rainbow(vec3 n,float edge){
@@ -218,14 +330,20 @@ vec3 rainbow(vec3 n,float edge){
   return mix(vec3(1.),spec(h),.72);
 }
 void main(){
+  gBase=floor(uW)-1.;
+  for(int k=0;k<3;k++){   // 唇の先が着く所を、見えている波ごとに先に求めておく
+    vec4 P=wp(gBase+float(k));float fc,lp;vec2 tp,S;
+    section(vec2(0.),.86,1.,P,0.,1./2.6,fc,lp,tp,S);
+    gTip[k]=tp;
+  }
   vec2 uv=(v*uRes-.5*uRes)/uRes.y;
   vec3 ro=uCam;
   vec3 fw=normalize(uTgt-ro),rt=normalize(cross(fw,vec3(0.,1.,0.))),up=cross(rt,fw);
-  vec3 rd=normalize(fw*1.35+uv.x*rt+uv.y*up);
+  vec3 rd=normalize(fw*uFov+uv.x*rt+uv.y*up);
   float t=0.;bool hit=false;
-  for(int i=0;i<140;i++){
+  for(int i=0;i<150;i++){
     vec3 p=ro+rd*t;float d=map(p);
-    if(d<.0009*t+.0006){hit=true;break;}
+    if(d<.0008*t+.0005){hit=true;break;}
     t+=d;if(t>55.)break;
   }
   if(!hit&&t<55.)hit=true;   // 歩数切れは当たりとみなす(点々のすじ防止)
@@ -236,7 +354,7 @@ void main(){
       vec2 g=fineSlope((ro+rd*k).xz)*exp(-k*.05);
       vec3 n=normalize(vec3(-g.x,1.,-g.y));
       float F=.02+.98*pow(1.-max(dot(n,-rd),0.),5.);
-      col=mix(mix(uFloor,uSky,.45),sky(reflect(rd,n)),F);
+      col=mix(deepCol()*1.08,sky(reflect(rd,n)),F);
       col=mix(col,uHor,1.-exp(-k*.022));
     }else col=sky(rd);
   }else{
@@ -244,8 +362,15 @@ void main(){
     vec3 ng=nrm(p);
     vec2 g=fineSlope(p.xz)*exp(-t*.12)*(.3+.7*smoothstep(.2,.8,ng.y));   // 細かいさざ波(面の向きだけ)
     vec3 n=normalize(ng-vec3(g.x,0.,g.y));
+    float onW=smoothstep(.12,.5,p.y-swell(p))*exp(-t*.06);   // 波の面: 吸い上げられる水の縦すじ
+    if(onW>.01){
+      float sx=p.x*2.3+.6*vnoise(vec2(p.x*.7,p.y*.9));
+      float st=vnoise(vec2(sx,p.y*.35-uT*.15))-.5,st2=vnoise(vec2(sx*2.7+3.,p.y*.6))-.5;
+      vec3 tx=normalize(cross(ng,vec3(0.,1.,0.))+1e-4);
+      n=normalize(n+tx*(st*.22+st2*.1)*onW);
+    }
     float ndv=max(dot(n,-rd),0.),ndg=max(dot(ng,-rd),0.);
-    float F=.025+.975*pow(1.-ndv,5.);
+    float F=.03+.97*pow(1.-ndv,4.);
     vec3 refl=sky(reflect(rd,n));
     vec3 ri=refract(rd,n,1./1.33);ri.y=min(ri.y,-.002);
     float s=.03,sp=.03;vec3 q=p;bool ex=false,fl=false,ins=false;
@@ -255,47 +380,55 @@ void main(){
       float d=-map(q);
       if(d>.004)ins=true;
       if(ins&&d<.002){ex=true;break;}
-      sp=s;s+=clamp(d,.03,.35);
+      sp=s;s+=clamp(d,.025,.35);
     }
     if(ex){ // 出口を二分探索で詰める(ふちのギザギザ防止)
       float a=sp,b=s;
       for(int j=0;j<6;j++){float m=.5*(a+b);if(map(p+ri*m)<0.)a=m;else b=m;}
       s=b;q=p+ri*s;
     }
-    if(!ex)fl=true;
     vec3 tr;
-    if(fl){
+    if(!ex&&!fl){   // 歩数切れ: ここで抜けたとみなす(色の帯を出さない)
+      tr=mix(env(q,ri),deepCol(),.45);
+    }else if(fl){
       float k=(FLOOR-p.y)/ri.y;
-      vec3 dr=refract(rd,n,1./1.30),db=refract(rd,n,1./1.37);dr.y=min(dr.y,-.002);db.y=min(db.y,-.002);
+      vec3 dr=refract(rd,n,1./1.31),db=refract(rd,n,1./1.355);dr.y=min(dr.y,-.05);db.y=min(db.y,-.05);
       float kr=(FLOOR-p.y)/dr.y,kb=(FLOOR-p.y)/db.y;
-      tr=vec3(floorCol((p+dr*kr).xz,t+kr).r,floorCol((p+ri*k).xz,t+k).g,floorCol((p+db*kb).xz,t+kb).b);
+      tr=vec3(floorCol((p+dr*kr).xz,kr).r,floorCol((p+ri*k).xz,k).g,floorCol((p+db*kb).xz,kb).b);
     }else{
       vec3 no=nrm(q);
       vec3 og=refract(ri,-no,1.33);
-      if(dot(og,og)<.01){tr=sky(reflect(ri,-no))*.96;}
+      if(dot(og,og)<.01){tr=mix(sky(reflect(ri,-no)),deepCol(),.35);}   // 中で全反射: 少し沈んだ色
       else{
-        vec3 orr=refract(ri,-no,1.30),ob=refract(ri,-no,1.37);
-        if(dot(orr,orr)<.01)orr=og;if(dot(ob,ob)<.01)ob=og;
-        tr=vec3(env(q,orr).r,env(q,og).g,env(q,ob).b);
+        tr=through(q,og);
+        float dsp=smoothstep(.35,.9,pow(1.-abs(dot(no,ri)),2.))*exp(-s*1.1);   // 色に分かれるのは縁と薄い所だけ
+        if(dsp>.02){
+          vec3 orr=refract(ri,-no,1.31),ob=refract(ri,-no,1.355);
+          if(dot(orr,orr)<.01)orr=og;if(dot(ob,ob)<.01)ob=og;
+          tr=mix(tr,vec3(env(q,orr).r,tr.g,env(q,ob).b),dsp*.6);
+        }
       }
       float ex2=pow(1.-abs(dot(no,ri)),3.);
-      tr=mix(tr,tr*rainbow(-no,ex2)*1.06,ex2*.6*exp(-s*1.3));
+      tr=mix(tr,tr*rainbow(-no,ex2)*1.04,ex2*.3*exp(-s*3.5));
     }
-    tr*=exp(-s*vec3(.025,.035,.012));
+    tr=mix(tr,deepCol(),(1.-exp(-s*.4))*.85);   // 厚いガラスほど奥の色に沈む(前の面を背景から浮かせる)
     float thin=exp(-s*1.3)*smoothstep(20.,8.,t);
     col=mix(tr,refl,F);
     vec3 hv=normalize(uSun-rd);
-    col+=vec3(1.,.98,.94)*(pow(max(dot(n,hv),0.),900.)*2.2+pow(max(dot(n,hv),0.),90.)*.12);   // 日差しのきらめき
+    col+=vec3(1.,.98,.94)*(pow(max(dot(n,hv),0.),1400.)*.9+pow(max(dot(n,hv),0.),120.)*.07);   // 日差しのきらめき
     float edge=pow(1.-ndg,2.4);   // 虹は形の縁で(さざ波では分けない)
-    col=mix(col,col*rainbow(ng,edge)*1.12+.04,smoothstep(.12,.9,edge)*.9*thin);
+    col=mix(col,col*rainbow(ng,edge)*1.1+.03,smoothstep(.45,.95,edge)*.65*thin*exp(-s*1.5));
     // 泡
     float fm=foamAt(p);
     if(fm>0.){
-      vec3 fc=mix(vec3(1.),uHor,.15)*(.94+.06*max(dot(ng,uSun),0.));
+      vec3 fc=mix(vec3(1.),uHor,.15)*(.9+.1*max(dot(ng,uSun),0.));
       col=mix(col,fc,fm*.92);
     }
-    col=mix(col,uHor,1.-exp(-t*.018));
+    col=mix(col,uHor,1.-exp(-t*.016));
   }
+  float mi=mist(ro,rd,hit?t:40.);
+  col=mix(col,mix(vec3(1.),uHor,.3),mi*.75);
+  col=mix(col,uHor*1.01,uFade);
   col=clamp(col,0.,1.);
   col+=(hash12(gl_FragCoord.xy+fract(uT)*91.)-.5)/255.;
   o=vec4(col,1.);
@@ -321,50 +454,116 @@ addEventListener('resize',resize);resize();
 
 // ===== 空気の色 =====
 var PALS=[
-  {sky:[.84,.83,.95],hor:[.955,.945,.985],flo:[.86,.84,.94]},   // ラベンダー
-  {sky:[.96,.86,.86],hor:[.995,.96,.94],flo:[.95,.88,.87]},    // 桃
-  {sky:[.82,.93,.92],hor:[.96,.99,.98],flo:[.85,.93,.92]},     // 薄荷
-  {sky:[.89,.88,.9],hor:[.985,.98,.975],flo:[.9,.89,.9]}       // 真珠
+  {sky:[.8,.79,.93],hor:[.95,.94,.985],zen:[.6,.59,.86],flo:[.8,.78,.9]},    // ラベンダー
+  {sky:[.94,.8,.82],hor:[.995,.955,.94],zen:[.84,.64,.74],flo:[.9,.8,.81]},   // 桃
+  {sky:[.76,.9,.89],hor:[.955,.99,.98],zen:[.52,.78,.8],flo:[.78,.88,.87]},   // 薄荷
+  {sky:[.86,.85,.88],hor:[.985,.98,.975],zen:[.68,.69,.78],flo:[.85,.84,.86]} // 真珠
 ];
-var palI=0,pal=JSON.parse(JSON.stringify(PALS[0])),sun=[-.86,.2,-.38];   // 太陽は波の向こう(逆光でガラスが光る)
+var palI=0,pal=JSON.parse(JSON.stringify(PALS[0])),sun=[-.86,.42,-.38];   // 太陽は波の向こう(逆光でガラスが光る)
 function lerp3(a,b,k){for(var i=0;i<3;i++)a[i]+=(b[i]-a[i])*k;}
 function smooth(a,b,x){x=Math.min(Math.max((x-a)/(b-a),0),1);return x*x*(3-2*x);}
+function fr(x){return x-Math.floor(x);}
 
 // ===== 時間 =====
 var fastStart=performance.now();
-var PH=Q.get('ph'),FIX=Q.get('wave');
+var PH=Q.get('ph'),FIX=Q.get('wave'),CAMT=Q.get('cam')==='tube';
+if(CAMT&&FIX===null)FIX='15';
 function waveW(){ // 波の通し番号+位相(x=0で、位相0.86の瞬間に砕ける。番号が3の倍数=毎分0秒、15の倍数=5分ごと)
+  if(CAMT)return 15+(PH!==null?parseFloat(PH):.44+((performance.now()-fastStart)/1000/PERIOD)%.52);
   if(PH!==null)return parseFloat(PH)%1;
   if(FAST)return ((performance.now()-fastStart)/1000/PERIOD+.5)%30;
   var d=new Date();var s=(d.getMinutes()%10)*60+d.getSeconds()+d.getMilliseconds()/1000;
   return (s/PERIOD+.86)%30;
 }
 
+// ===== 波の断面(シェーダーと同じ計算)。トンネルの中のカメラを置く場所を求める =====
+function wpJS(idx){
+  if(FIX!==null)idx=parseFloat(FIX);
+  var h=fr(Math.sin(idx*12.9898+1.3)*43758.5453),h2=fr(Math.sin(idx*78.233+4.1)*24634.63);
+  var P=[.58+.3*h,1.1+1.75*h2,.3+.12*h2,1-.18*h];
+  var m3=((idx%3)+3)%3,m15=((idx%15)+15)%15;
+  if(m3<.5)P=[1,2.9,.4,.8];
+  if(m15<.5)P=[1.32,3,.44,.74];
+  return P;
+}
+function arcDJ(a,b){var d=b-a;return Math.abs(d)<1e-3?[Math.cos(a),Math.sin(a)]:[(Math.sin(b)-Math.sin(a))/d,(Math.cos(a)-Math.cos(b))/d];}
+function barrel(t,P,Hh){ // トンネルの中心(z,y)と半径(シェーダーの section と同じ形)
+  var mix=function(a,b,k){return a+(b-a)*k;};
+  var A=Hh*smooth(0,.62,t)*(1-smooth(.87,.97,t)),zc=mix(-3.5,2,t);
+  var steep=smooth(.22,.72,t),thr=smooth(.58,.86,t),deep=Math.min(Math.max((P[1]-1.1)/1.8,0),1);
+  var a0=mix(2.62,2.4,steep),a1=mix(2.45,mix(1.2,.6,deep)*mix(1,1.12,1-P[3]),steep);
+  var y0=-.1*A,yT=.9*A,ang=[a0,mix(a0,a1,.2),mix(a0,a1,.5),a1],i,j,my=0,mx=0,d;
+  for(i=0;i<3;i++){d=arcDJ(ang[i],ang[i+1]);mx+=d[0];my+=d[1];}
+  var fl=(yT-y0)/my,pts=[[zc-mx*fl,y0]];
+  // 弧を細かく刻んで点にする
+  function push(a,b,l){var base=pts[pts.length-1];for(var k=1;k<=6;k++){var e=arcDJ(a,a+(b-a)*k/6);pts.push([base[0]+e[0]*l*k/6,base[1]+e[1]*l*k/6]);}}
+  for(i=0;i<3;i++)push(ang[i],ang[i+1],fl);
+  var nFace=pts.length;
+  var C=thr*P[1]*1.18+.7*smooth(.86,1,t),lb=[a1,a1-C*.13,a1-C*.33,a1-C*.62,a1-C],lmy=0;
+  for(i=0;i<4;i++)lmy+=arcDJ(lb[i],lb[i+1])[1];
+  var yt=mix(yT,-.06*A,thr),cap=A*mix(.45,2.3,deep)*thr*P[2]/.4+.02*A;
+  var L=lmy<-.32?Math.min((yt-yT)/lmy*4,cap):cap;
+  for(i=0;i<4;i++)push(lb[i],lb[i+1],L*.25);
+  var uf=-1e9;for(i=nFace;i<pts.length;i++)uf=Math.max(uf,pts[i][0]);
+  var ym=.36*A,uface=pts[0][0];
+  for(i=0;i<nFace-1;i++){var p0=pts[i],p1=pts[i+1];if(p0[1]<=ym&&p1[1]>=ym){uface=p0[0]+(p1[0]-p0[0])*(ym-p0[1])/(p1[1]-p0[1]);break;}}
+  uf=Math.max(uf,uface+.6*A);
+  return {z:(uface+uf)/2,y:ym,r:(uf-uface)/2};
+}
+// ===== 大波のときはトンネルの中に入る =====
+// 偶数分の0秒の大波と5分ごとの大波: 着水の約10秒前にトンネルの中へ。サーファーのように波と一緒に横へ進み、出口を見る。
+// 崩れが追いつく直前に速度を上げて、波の肩から外へ抜ける。
+var KX=.012;
+function tubeCam(w){
+  var I=Math.floor(w-.2),r=w-I,Im=((I%30)+30)%30;
+  var ok=CAMT||(PH===null&&Im%3===0&&((Im/3)%2===0||Im%15===0));
+  if(!ok||r<.42||r>.97)return null;
+  var x;
+  if(r<.84)x=-28+(r-.44)/.4*28;
+  else x=26*Math.pow((r-.84)/.12,1.6);
+  var ph=fr(r-KX*x),P=wpJS(I);
+  var Hh=H*P[0]*smooth(15,7,x)*smooth(-58,-40,x);
+  var b=barrel(ph,P,Math.max(Hh,.3));
+  var cy=Math.max(b.y*.7,.4),cz=b.z-.05*b.r;
+  var fade=Math.max(1-smooth(.42,.445,r),smooth(.945,.97,r));
+  return {cam:[x,cy,cz],tgt:[x+8,cy+1.2,cz+.5],fade:fade,r:r};
+}
+
 // ===== 描画 =====
 var t0=performance.now(),last=t0,slow=0,quick=0;
+var camS=null,tgtS=null;
 function frame(now){
   var dt=Math.min((now-last)/1000,.1);last=now;
   if(dt>.034)slow++;else if(dt<.018)quick++;
   if(slow>45&&SCALE>.42){SCALE=Math.max(.42,SCALE*.88);slow=0;quick=0;resize();}
   if(quick>300&&SCALE<.95){SCALE=Math.min(.95,SCALE*1.06);slow=0;quick=0;resize();}
   var T=(now-t0)/1000*(FAST?2:1);
-  var w=waveW(),tm=w%1;
+  var w=waveW();
   // 空気の色は3分ごとに次の色へ、40秒かけて移る(✦で1つ先へ)
   var ds=Date.now()/1000*(FAST?6:1),k=ds/180,ki=Math.floor(k),kf=smooth(1-40/180,1,k-ki);
   var A0=PALS[(ki+palI)%4],A1=PALS[(ki+palI+1)%4];
-  var P={sky:[0,0,0],hor:[0,0,0],flo:[0,0,0]};
-  ['sky','hor','flo'].forEach(function(n){for(var i=0;i<3;i++)P[n][i]=A0[n][i]+(A1[n][i]-A0[n][i])*kf;});
-  lerp3(pal.sky,P.sky,.03);lerp3(pal.hor,P.hor,.03);lerp3(pal.flo,P.flo,.03);
-  var tg=[TGT[0],TGT[1],innerWidth<innerHeight?1.5:TGT[2]];   // 縦画面では巻いた唇が真ん中に来るように
+  var P={sky:[0,0,0],hor:[0,0,0],zen:[0,0,0],flo:[0,0,0]};
+  ['sky','hor','zen','flo'].forEach(function(n){for(var i=0;i<3;i++)P[n][i]=A0[n][i]+(A1[n][i]-A0[n][i])*kf;});
+  lerp3(pal.sky,P.sky,.03);lerp3(pal.hor,P.hor,.03);lerp3(pal.zen,P.zen,.03);lerp3(pal.flo,P.flo,.03);
+  var tg=[TGT[0],TGT[1],TGT[2]];   // 縦画面では巻いた唇が真ん中に来るように
   // カメラは2分40秒かけて、波の横(トンネルをのぞく)⇄斜め前(巻いた形を見る)をゆっくり回り込む
-  var orb=.1+.26*(.5-.5*Math.cos(T*6.2832/160)),cd=14.1;
-  var cam=[tg[0]+Math.cos(orb)*cd,CAM[1]+Math.sin(T*.11)*.06+.35*Math.sin(orb),tg[2]+Math.sin(orb)*cd];
+  var orb=.22+.5*(.5-.5*Math.cos(T*6.2832/160)),cd=26;
+  var cam=[tg[0]+Math.cos(orb)*cd,CAM[1]+Math.sin(T*.11)*.06+1.4*Math.sin(orb),tg[2]+Math.sin(orb)*cd];
+  var fov=1.35,fade=0,tc=tubeCam(w);
+  if(tc&&tc.fade<1&&!(tc.r>.9&&tc.fade>.5)){
+    // トンネルの中(位置は波の形に合わせて少しずつ追う)
+    if(!camS||tc.r<.45){camS=tc.cam.slice();tgtS=tc.tgt.slice();}
+    camS[0]=tc.cam[0];lerp3(camS,tc.cam,.08);lerp3(tgtS,tc.tgt,.08);tgtS[0]=tc.tgt[0];
+    cam=camS;tg=tgtS;fov=innerWidth<innerHeight?.62:.8;fade=tc.fade;
+  }else if(tc){fade=tc.fade;camS=null;}
+  else camS=null;
   gl.viewport(0,0,cv.width,cv.height);
   gl.useProgram(pr);
   gl.uniform2f(U.uRes,cv.width,cv.height);gl.uniform1f(U.uT,T);gl.uniform1f(U.uW,w);gl.uniform1f(U.uH,H);
-  gl.uniform1f(U.uSpray,(tm>.78||tm<.25)?1:0);gl.uniform1f(U.uFixIdx,FIX!==null?parseFloat(FIX):-1);
+  gl.uniform1f(U.uPer,PERIOD);gl.uniform1f(U.uFade,fade);gl.uniform1f(U.uFov,fov);
+  gl.uniform1f(U.uFixIdx,FIX!==null?parseFloat(FIX):-1);
   gl.uniform3fv(U.uCam,cam);gl.uniform3fv(U.uTgt,tg);
-  gl.uniform3fv(U.uSky,pal.sky);gl.uniform3fv(U.uHor,pal.hor);gl.uniform3fv(U.uFloor,pal.flo);
+  gl.uniform3fv(U.uSky,pal.sky);gl.uniform3fv(U.uHor,pal.hor);gl.uniform3fv(U.uZen,pal.zen);gl.uniform3fv(U.uFloor,pal.flo);
   var sl=Math.hypot(sun[0],sun[1],sun[2]);gl.uniform3f(U.uSun,sun[0]/sl,sun[1]/sl,sun[2]/sl);
   gl.drawArrays(gl.TRIANGLES,0,3);
   var d=new Date();timeEl.textContent=('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2);
@@ -383,7 +582,7 @@ APKit.init({
     {label:'✦',name:'mutate',onClick:function(){palI=(palI+1)%PALS.length;}}   // 空気の色を1つ先へ
   ]
 });
-showHint('この海の水は、色のないガラス<br>光は縁でしか色に分かれない<br><br>20秒ごとに波が砕ける。1本ずつ違う波<br>毎分0秒は大波、5分ごとにもっと大きな波',9000);
+showHint('この海の水は、色のないガラス<br>光は縁でしか色に分かれない<br><br>20秒ごとに波が砕ける。1本ずつ違う波<br>毎分0秒は大波、5分ごとにもっと大きな波<br>大波のとき、ときどきトンネルの中へ',9000);
 })();
 </script>
 </body>
