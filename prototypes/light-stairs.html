@@ -23,6 +23,10 @@
        厚みによるうっすらした青緑・光る縁。床はつやのある黒で、虹の帯と上の光が映る。
        画面全体に、明るい所の柔らかいにじみ(6段の縮小と拡大)と、フィルムの赤いハレーション、フィルムの粒子(止まった模様を8秒でゆっくり溶け替え)
      ・読み込み時に、もや・塵・粒子の模様を細かく作っておく(1024×1024。見ている間はそれを読むだけ)
+     2026-12-16 仕上げ直し(おっちゃん「では1」): ガラスを中身の詰まった塊に(三角の端面はすりガラスで、中を通る光の道がにじんで浮かぶ。
+       長い面の映り込みを強め、塊の中がほのかに明るむ)。プリズムを一辺20cmに大きく。背景は澄んだ黒、粒子は細かく薄く(黒には乗せない)。
+       漂う塵の丸いボケは削除。光の板は進むほど少し広がって薄くなり、床の虹は先へ行くほど柔らかく幅が出る。床の映り込みは弱め。
+       カメラは毎分ずっとプリズムを画面に入れる(虹を追う所は、虹の先から振り返ってプリズムを見る)。
      確認用: ?at=14:37:50 でその時刻として見る / ?fast=1 で1分を15秒に / ?sec=0〜59.9 で秒を固定
      WebGL2・シェーダー4つ(場面・縮小・拡大・仕上げ)+読み込み時に1回だけ模様を焼く・音なし。
      重さ: 重め(1画素ごとに光の板を最大160枚、床の映り込みでもう1回。画質はコマの速さで自動調整、最低0.4倍) -->
@@ -93,9 +97,11 @@ out vec4 o;
 uniform vec2 uRes;uniform float uT;
 uniform vec3 uRO,uCX,uCY,uCZ;uniform float uTanH;uniform vec2 uFocus;
 uniform sampler2D uTex;uniform highp sampler2D uData;uniform int uNS,uNH;
-uniform float uPhi,uFront,uFade,uMin,uHour,uSec,uOS;
-const float PCY=.30,PZ=.17,SLIT=.055,RIN=.0404145,PI=3.14159265,TAU=6.2831853;
+uniform float uPhi,uFront,uFade,uMin,uHour,uSec,uOS,uL0;
+const float PCY=.30,PZ=.20,SLIT=.055,RIN=.0577350,PI=3.14159265,TAU=6.2831853;
 float PXA;
+// 光の板は進むほど少しずつ広がる(すき間から出た光のわずかな広がり)。広がった分だけ薄くなる
+float ZW(float L){return SLIT+.05*max(L-uL0,0.);}
 float DEF(float t){return uFocus.y*max(0.,abs(t-uFocus.x)-.08*uFocus.x)/max(t,.05);}
 vec3 NP[5];float DP[5];
 void setPlanes(){
@@ -123,8 +129,8 @@ vec3 softbox(vec3 d,vec3 L,vec3 T,float w,float hh){
 }
 vec3 env(vec3 d){
   float hz=exp(-abs(d.y+.03)*4.5);
-  vec3 c=vec3(.0014,.0016,.0021)+vec3(.0072,.0068,.0068)*hz;
-  c+=vec3(.020,.021,.024)*smoothstep(.15,1.,d.y)*(.6+.4*d.x);
+  vec3 c=vec3(.0004,.0005,.0008)+vec3(.0026,.0026,.0031)*hz;
+  c+=vec3(.007,.0075,.009)*smoothstep(.15,1.,d.y)*(.6+.4*d.x);
   c+=vec3(.50,.52,.56)*softbox(d,normalize(vec3(-.45,.82,.36)),normalize(vec3(.62,.0,.78)),.42,.30)*.20;
   c+=vec3(.95,.86,.74)*softbox(d,normalize(vec3(.90,.18,-.40)),normalize(vec3(.0,1.,.0)),.55,.035)*.10;
   c+=vec3(.55,.65,.85)*softbox(d,normalize(vec3(-.30,.12,-.95)),normalize(vec3(.0,1.,.0)),.40,.025)*.07;
@@ -133,18 +139,19 @@ vec3 env(vec3 d){
 // 床に落ちた虹の帯(x方向に色が並び、zはすき間の幅ぶん)
 vec3 band(vec3 p,float blur){
   vec3 acc=vec3(0.);
-  float zm=smoothstep(SLIT+.010+blur,SLIT-.010-blur,abs(p.z));
-  if(zm<=0.)return acc;
+  if(abs(p.z)>SLIT+.2)return acc;
   for(int i=0;i<48;i++){
     if(i>=uNH)break;
     vec4 A=texelFetch(uData,ivec2(i*3,1),0),C=texelFetch(uData,ivec2(i*3+1,1),0);
+    float zw=ZW(A.w);
+    float zm=smoothstep(zw+.006+blur+zw*.35,zw-.006-blur-zw*.35,abs(p.z))*(SLIT/zw);
     float w=A.y+blur;float d=(p.x-A.x)/w;
     float arr=smoothstep(0.,.06,uFront-A.w);
-    acc+=C.rgb*A.z*exp(-d*d)/(w*1.77)*arr;
+    acc+=C.rgb*A.z*exp(-d*d)/(w*1.77)*arr*zm;
   }
   // 帯の中のかすかな揺らぎ(ガラスの中の筋が床に映る)
   float st=texture(uTex,vec2(p.x*.9,p.z*2.3+.5)).g;
-  return acc*zm*(.85+.3*st)*.032;
+  return acc*(.85+.3*st)*.058;
 }
 // 床の時計: 60の目盛と12の点。今の分の目盛だけ温かく光る
 vec3 dial(vec3 p,float px){
@@ -165,43 +172,6 @@ vec3 dial(vec3 p,float px){
   return c;
 }
 float pxAt(float t){return PXA*t;}
-// 漂う塵: プリズムのまわりの見えない球の殻の上に粒を置き、殻ごとゆっくり回す(粒が消えたり出たりしない)。
-// ピントの外れた粒は丸いボケになる。光の近くほど明るい
-vec3 motes(vec3 ro,vec3 rd,float tMax){
-  vec3 acc=vec3(0.);const vec3 C0=vec3(0.,.34,0.);
-  for(int k=0;k<4;k++){
-    float R=.30+float(k)*.27;
-    vec3 oc=ro-C0;float b=dot(oc,rd),cc=dot(oc,oc)-R*R,hh=b*b-cc;
-    if(hh<0.)continue;hh=sqrt(hh);
-    for(int s=0;s<2;s++){
-      float t=-b+(s==0?-hh:hh);
-      if(t<.04||t>tMax)continue;
-      vec3 q=ro+rd*t-C0;
-      float an=uT*.006*(1.+float(k)*.35)*(k%2==0?1.:-1.),ca=cos(an),sa=sin(an);
-      q.xz=mat2(ca,-sa,sa,ca)*q.xz;
-      vec3 n=q/R;
-      float N=7.+float(k)*3.;
-      float th=atan(n.z,n.x),ph=acos(clamp(n.y,-1.,1.));
-      vec2 g=vec2((th/TAU+.5)*N*2.,ph/PI*N),id=floor(g),f=fract(g)-.5;
-      float hs=fract(sin(dot(id+vec2(float(k)*17.3,float(k)*5.1),vec2(12.9898,78.233)))*43758.5453);
-      if(hs<.62)continue;
-      vec2 off=(vec2(fract(hs*13.17),fract(hs*71.73))-.5)*.36;
-      vec2 cs=vec2(TAU*R*max(sin(ph),.05)/(N*2.),PI*R/N);
-      // 粒の本当の位置(殻を回す前に戻す)と、視線からの距離
-      vec2 gp=(id+.5+off)/vec2(N*2.,N);float th2=(gp.x-.5)*TAU,ph2=gp.y*PI;
-      vec3 P=R*vec3(sin(ph2)*cos(th2),cos(ph2),sin(ph2)*sin(th2));
-      P.xz=mat2(ca,sa,-sa,ca)*P.xz;P+=C0;
-      float tp=dot(P-ro,rd);if(tp<.04)continue;
-      float d=length(cross(P-ro,rd));
-      float rad=min(.0012+pxAt(tp)*.9+DEF(tp)*tp*.8,.28*min(cs.x,cs.y));
-      float disc=smoothstep(rad,rad*.8,d)*(.8+.35*smoothstep(rad*.5,rad*.95,d));
-      float lit=exp(-dot(q.xz,q.xz)*3.)*(.4+.6*smoothstep(-.3,.4,q.y));
-      float e=(.5+.9*fract(hs*5.3))*pow(.0016/rad,1.15);
-      acc+=vec3(1.,.88,.74)*disc*lit*min(e,1.)*exp(-tp*.15);
-    }
-  }
-  return acc*.22;
-}
 // 光の板(すき間を通った薄い光)。視線が板を横切る所で明るさ/|cos| を足す
 vec3 sheets(vec3 ro,vec3 rd,float tMax,float tG0,float tG1,float soft){
   vec3 acc=vec3(0.),halo=vec3(0.);
@@ -218,10 +188,11 @@ vec3 sheets(vec3 ro,vec3 rd,float tMax,float tG0,float tG1,float soft){
     float inU=smoothstep(-bl,bl,u)*smoothstep(-bl,bl,D.y-u);
     float fx=uFront-(D.x+u);
     float fr=smoothstep(-.01,.04,fx);
-    float zm=smoothstep(SLIT+.002+bl,SLIT-.008-bl,abs(p.z));
+    float zw=ZW(D.x+u);
+    float zm=smoothstep(zw+.002+bl+zw*.2,zw-.008-bl-zw*.2,abs(p.z))*(SLIT/zw);
     // 霞: 光のまわりの空気・ガラスの中がやわらかく明るむ(広くぼかした光の板)
     float bh=bl+.05+.10*C.w;
-    float hz=smoothstep(-bh,bh,u)*smoothstep(-bh,bh,D.y-u)*fr*exp(-pow(max(abs(p.z)-SLIT,0.)/(.05+.09*C.w),2.));
+    float hz=smoothstep(-bh,bh,u)*smoothstep(-bh,bh,D.y-u)*fr*exp(-pow(max(abs(p.z)-zw,0.)/(.05+.09*C.w),2.))*(SLIT/zw);
     float inG=(t>tG0&&t<tG1)?1.:0.;
     halo+=C.rgb*hz*(.10+inG*C.w*.55)/max(abs(dn),.3);
     float w=inU*fr*zm;if(w<=0.)continue;
@@ -237,13 +208,29 @@ vec3 sheets(vec3 ro,vec3 rd,float tMax,float tG0,float tG1,float soft){
   }
   return acc*.006+halo*.006;
 }
+// 三角の端面はすりガラス(本物の光学プリズムと同じ)。中を通る光の道が、端面にやわらかく浮かぶ
+vec3 frosted(vec3 p,float ew){
+  vec3 acc=vec3(0.);
+  for(int i=0;i<160;i++){
+    if(i>=uNS)break;
+    vec4 A=texelFetch(uData,ivec2(i*3,0),0),C=texelFetch(uData,ivec2(i*3+1,0),0),D=texelFetch(uData,ivec2(i*3+2,0),0);
+    if(C.w<.5)continue; // ガラスの中を通る光だけ
+    vec2 a=A.xy,b=A.zw,ab=b-a;float L=D.y;
+    float h=clamp(dot(p.xy-a,ab)/(L*L),0.,1.);
+    float fr=smoothstep(-.01,.03,uFront-(D.x+h*L));
+    float d=length(p.xy-a-ab*h);
+    acc+=C.rgb*(exp(-d*d/.00004)*.9+exp(-d/.014)*.08)*fr;
+  }
+  // 光の入口と出口のまわりが一番明るい
+  return acc*.2;
+}
 // 光が面に当たる所: z方向の細い光の線(入口と出口のきらめき)
 vec3 glints(vec3 ro,vec3 rd,float tMax){
   vec3 acc=vec3(0.);
   for(int i=0;i<160;i++){
     if(i>=uNS)break;
     vec4 A=texelFetch(uData,ivec2(i*3,0),0),C=texelFetch(uData,ivec2(i*3+1,0),0),D=texelFetch(uData,ivec2(i*3+2,0),0);
-    if(D.x+D.y>uFront||length(A.zw-vec2(0.,PCY))>.09)continue; // 水晶の面で終わる線だけ
+    if(D.x+D.y>uFront||length(A.zw-vec2(0.,PCY))>.13)continue; // 水晶の面で終わる線だけ
     vec3 q=vec3(A.zw,0.);
     vec3 w0=ro-q;float b=rd.z,d=dot(rd,w0),den=1.-b*b;
     if(den<1e-4)continue;
@@ -316,8 +303,16 @@ void main(){
     vec3 ec=(env(reflect(rd,nb))*3.2+vec3(.026,.027,.030)*(.3+.7*pow(1.-c,2.)))*edge;
     // 面のうっすらした曇り(ほこり・指のあと)が明かりを拾う
     float smg=texture(uTex,vec2(dot(p,vec3(1.,.0,.7))*2.1,dot(p,vec3(.0,1.,.4))*2.1+.31)).b;
-    refl*=1.+2.5*smg*smg;
-    float thick=max(tF-tN,0.);col=thr*(1.-F)*.93*exp(-thick*vec3(1.1,.45,.55))+refl*F+ec;
+    refl*=2.6*(1.+2.5*smg*smg);
+    float thick=max(tF-tN,0.);
+    if(kN>=3){
+      // すりガラスの端面: 中の光の道がにじんで浮かび、まわりの明かりをやわらかく拾う
+      vec3 fz=frosted(p,ew)*(1.+.25*smg);
+      col=fz+vec3(.0045,.0047,.0054)*(.6+.8*smg)+refl*F*.35+ec*.8;
+    }else
+    col=thr*(1.-F)*.93*exp(-thick*vec3(1.1,.45,.55))+refl*F+ec;
+    // ガラスの塊の中で光がうっすら散って、全体がほのかに明るむ(中身の詰まった重さ)
+    col+=vec3(.0042,.0046,.0052)*smoothstep(0.,.10,thick)*(.6+.4*c);
     if(tFl<tEnd&&tFl>tF){}
   }else if(tFl<1e8){
     vec3 p=ro+rd*tFl;
@@ -330,15 +325,14 @@ void main(){
     vec3 rc=env(rr)*.6;
     if(prism(p,rr,rN,rF,k1,k2)&&rN>0.){vec3 q=p+rr*rN,n=NP[k1];
       float de=1e9;for(int k=0;k<5;k++){if(k==k1)continue;de=min(de,DP[k]-dot(NP[k],q));}
-      rc=env(reflect(rr,n))*.3+glassThrough(q,rr,n,1.65,.0015+pxAt(tFl+rN)*1.5)*.85+vec3(.25)*exp(-de/(.0012+pxAt(tFl+rN)*1.5));}
-    rc+=sheets(p,rr,3.,1e9,1e9,.004+blur*.5)+glints(p,rr,3.)*.6;
+      rc=env(reflect(rr,n))*.3+glassThrough(q,rr,n,1.65,.0015+pxAt(tFl+rN)*1.5)*.22+vec3(.05)*exp(-de/(.0025+pxAt(tFl+rN)*2.5));}
+    rc+=sheets(p,rr,3.,1e9,1e9,.004+blur*.5)*.6+glints(p,rr,3.)*.3;
     float fog=exp(-tFl*.18);
-    col=(c+rc*F*.85)*fog+env(rd)*(1.-fog);
+    col=(c+rc*F*.42)*fog+env(rd)*(1.-fog);
   }else col=env(rd);
   // 空間の光の板ときらめき(ガラスの中の光も、ガラス越しに見える)
   col+=sheets(ro,rd,tEnd,hitP?tN:1e9,hitP?tF:1e9,0.);
   col+=glints(ro,rd,tEnd);
-  col+=motes(ro,rd,hitP?tN:tEnd);
   o=vec4(col*uFade*uOS,1.);
 }`;
 /*FS-END*/
@@ -386,7 +380,7 @@ void main(){
   c*=uExpo;
   vec3 m=aces(c);
   // 暗部をほんの少し持ち上げて、フィルムの黒に
-  m=m*.985+vec3(.004,.0035,.0045);
+  m=m*.995+vec3(.0012,.0011,.0015);
   // ビネット
   vec2 q=uv-.5;q.x*=uRes.x/uRes.y;m*=1.-.55*dot(q,q);
   // フィルムの粒(8秒ごとに2つの位置をゆっくり入れ替え)
@@ -394,7 +388,7 @@ void main(){
   float g1=texture(uTex,gp*1.3+uGO.xy).a,g2=texture(uTex,gp*1.3+uGO.zw).a;
   float g=mix(g1,g2,uGrain)-.5;
   float lum=dot(m,vec3(.3,.59,.11));
-  m+=g*.06*(1.-lum*.6)*(.4+.6*sqrt(lum+.02));
+  m+=g*(.006+.034*smoothstep(.0,.22,lum)*(1.-lum*.6));
   m=pow(max(m,0.),vec3(1./2.2));
   o=vec4(m,1.);
 }`;
@@ -443,7 +437,7 @@ function clockState(){
 
 /* ---- 光の計算(xy平面。プリズムはz方向に長い三角柱、光は細いすき間から入る薄い光の板) ---- */
 const NL=l=>1.58+0.026/(l*l);            // 屈折率(波長はμm)。赤1.634・紫1.74(虹を大きく見せるため、本物の重いガラスより色の分かれを強めに)
-const PA=0.14,PCX=0,PCY=0.30,PZ=0.17;    // 三角形の一辺14cm・重心の高さ30cm・奥行き34cm
+const PA=0.20,PCX=0,PCY=0.30,PZ=0.20;    // 三角形の一辺20cm・重心の高さ30cm・奥行き40cm
 const SLIT=0.055;                         // 光の板の半分の幅(z方向)
 const BEAM_ANG=-75*Math.PI/180,BD=[Math.cos(BEAM_ANG),Math.sin(BEAM_ANG)];
 const BO=[PCX-BD[0]*1.35,PCY-BD[1]*1.35]; // 光の出どころ(左上の高いすき間)
@@ -529,14 +523,14 @@ function floorBands(hits){
 /* ---- カメラ(毎分の流れ。0秒に光が入る所へ寄り、水晶をなめて、床の虹を追い、最後に全体) ---- */
 // [秒, 方位(度,横から), 仰角(度), 距離, 注視x,y,z, 寄り具合]
 const CAMK=[
-  [0,   14, 10, .50,  -.03,.35,0, 1],
-  [8,   24,  8, .58,   .03,.30,0, 1],
-  [17,  36, 14, .90,   .14,.24,0, .8],
-  [28,  50, 22, 1.05,  .45,.12,0, .6],
-  [38,  42, 24, .80,   .80,.03,0, .7],
-  [47,  26, 22, 1.65,  .38,.18,0, 0],
-  [54,  18, 12, .80,   .08,.26,0, .7],
-  [60,  14, 10, .52,  -.02,.33,0, 1]
+  [0,   14, 10, .62,  -.03,.34,0, 1],
+  [8,   24,  8, .72,   .03,.30,0, 1],
+  [17,  30, 14, .98,   .08,.27,0, .8],
+  [26, -40, 14, 1.15,  .14,.22,0, .6],
+  [36, -88,  9, 1.10,  .42,.15,0, .7],
+  [46,  22, 20, 1.30,  .34,.20,0, .2],
+  [54,  18, 12, .88,   .08,.27,0, .7],
+  [60,  14, 10, .64,  -.02,.33,0, 1]
 ];
 function camFrom(yd,ed,dist0,tg,close,side,aspect){
   const yaw=yd*Math.PI/180*side,el=ed*Math.PI/180;
@@ -570,15 +564,15 @@ function frameState(h,m,s,aspect){
   const put=(i,k,row,a,b,c,e)=>{const o=(row*NSEG*3+i*3+k)*4;d[o]=a;d[o+1]=b;d[o+2]=c;d[o+3]=e;};
   const add=(g,col)=>{if(ns>=NSEG)return;const [a,b,E,L,ins]=g;const len=Math.hypot(b[0]-a[0],b[1]-a[1]);if(len<1e-5)return;
     put(ns,0,0,a[0],a[1],b[0],b[1]);put(ns,1,0,col[0]*E,col[1]*E,col[2]*E,ins);put(ns,2,0,L,len,0,0);ns++;};
-  for(const g of O.white)add(g,[.6,.6,.6]);
-  for(const g of O.segs)add(g,LCOL[g[5]].map(x=>x*4)); // 色の光は広がって薄くなるので、空中の見え方だけ強める
+  for(const g of O.white)add(g,[.42,.42,.42]);
+  for(const g of O.segs)add(g,LCOL[g[5]].map(x=>x*5.5)); // 色の光は広がって薄くなるので、空中の見え方だけ強める
   const B=floorBands(O.hits);let nh=0;
   for(const b of B){if(nh>=NHIT)break;const c=LCOL[b[4]];put(nh,0,1,b[0],b[1],b[2],b[3]);put(nh,1,1,c[0],c[1],c[2],0);nh++;}
   const cm=camAt(s,m,aspect);
   // 光の明るさ: 0秒にすき間が開いて光が走り、59.4秒から閉じる
   const front=Math.max(0,s-.25)*CL;
   const fade=Math.min(1,Math.max(0,(s-.1)/.5))*Math.min(1,Math.max(0,(59.9-s)/.5));
-  return {data:d,ns,nh,u:{uPhi:O.phi,uFront:front,uFade:fade,uMin:m+s/60,uHour:h%12+m/60,
+  return {data:d,ns,nh,u:{uPhi:O.phi,uFront:front,uFade:fade,uMin:m+s/60,uL0:O.L0,uHour:h%12+m/60,
     uRO:cm.ro,uCX:cm.cx,uCY:cm.cy,uCZ:cm.cz,uTanH:cm.tanH,uFocus:[cm.focus,cm.dof],uSec:s}};
 }
 
