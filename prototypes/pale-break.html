@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<!-- PALE BREAK — クロちゃん(Claude)作の試作。2026/12/16 おっちゃん依頼「何か作って」(marioecg氏の、淡い地に縁だけ虹色のレンズがピントを行き来する動画が参考。形は借りず、良さだけもらう) -->
+<!-- 世界の法則: この海の水は色のないガラス。光は縁でしか色に分かれない。だから虹は、波の縁としぶきの細い所にだけ出る -->
+<!-- 時計: 大きな波が1分に1回、毎分0秒に砕ける。奥の小さな波は毎分30秒に砕ける。崩れは左から右へ数秒かけて走る(巻き波が岸沿いにほどけていく形)。
+     ピントは手前の大波と奥の波を、ゆっくり行き来する(砕ける前後は手前の大波に合わせる)。タップした所にピントが合い、しばらくすると戻る。
+     ✦=空気の色を変える(ラベンダー/桃/薄荷/真珠)。
+     描き方: 1枚目のシェーダーで海をレイマーチ(波の本体=高さの場、巻き上がる唇=円弧の管、しぶき=小さな玉)。ガラスの中は屈折して通り抜け、
+     出口で赤・緑・青を少しずつ違う角度に曲げる(分散)。縁の色は面の向きと光の向きから出る。2枚目のシェーダーで距離に応じてぼかす(被写界深度)。
+     確認用: ?fast=1 で10秒に1回大波が砕ける。WebGL2・音なし・Wake Lock・録画用にpreserveDrawingBuffer -->
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>PALE BREAK — ガラスの海は、縁でだけ虹になる</title>
+<script src="../ap-kit.js"></script>
+<style>
+html,body{margin:0;height:100%;background:#e6e4f4;overflow:hidden}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#hint{position:fixed;left:0;right:0;bottom:24%;text-align:center;color:rgba(60,56,96,.78);font:13px/1.8 -apple-system,"Hiragino Sans",sans-serif;letter-spacing:.08em;pointer-events:none;opacity:0;transition:opacity 1.4s;text-shadow:0 0 12px rgba(255,255,255,.9)}
+#hint.on{opacity:1}
+#time{position:fixed;left:max(5vw,env(safe-area-inset-left));bottom:calc(max(3.4vh,env(safe-area-inset-bottom)) + 14px);color:#3c3860;opacity:.32;font:500 11px/1 ui-monospace,"SF Mono",Menlo,monospace;letter-spacing:.32em;font-variant-numeric:tabular-nums;pointer-events:none}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="time"></div>
+<div id="hint"></div>
+<script>
+(function(){
+var cv=document.getElementById('c'),hint=document.getElementById('hint'),timeEl=document.getElementById('time');
+var Q=new URLSearchParams(location.search),FAST=Q.get('fast')==='1';
+var PERIOD=FAST?10:60;   // 大波の周期(秒)
+function showHint(s,ms){hint.innerHTML=s;hint.classList.add('on');setTimeout(function(){hint.classList.remove('on');},ms);}
+var gl=cv.getContext('webgl2',{preserveDrawingBuffer:true,antialias:false,alpha:false,depth:false,stencil:false});
+if(!gl){showHint('この端末では表示できないみたい(WebGL2が必要)',1e9);return;}
+
+var H=2.6;   // 大波の高さ
+var CAM=[14,1.5,1.2],TGT=[0,1.2,-.6];   // 波の肩の横から、巻いたトンネルの奥をのぞく向き
+
+var VS='#version 300 es\nin vec2 a;out vec2 v;void main(){v=a*.5+.5;gl_Position=vec4(a,0.,1.);}';
+
+// ===== 1枚目: 海(色+深さ) =====
+var FS_SCENE=`#version 300 es
+precision highp float;
+in vec2 v;out vec4 o;
+uniform vec2 uRes;uniform float uT,uTm,uH;
+uniform vec3 uCam,uTgt,uSky,uHor,uFloor,uSun;
+#define FLOOR -1.9
+float smin(float a,float b,float k){float h=clamp(.5+.5*(b-a)/k,0.,1.);return mix(b,a,h)-k*h*(1.-h);}
+vec3 hash3(float n){return fract(sin(vec3(n,n+17.31,n+41.7))*vec3(43758.5453,22578.145,19642.349));}
+float rip(vec3 p){return .028*(sin(p.x*1.3+p.z*.7+uT*.9)+sin(-p.x*.6+p.z*1.9+uT*1.3))+.012*sin(p.x*3.1-p.z*2.3+uT*1.7);}
+// 1つの波: 高さの場に足し、巻き上がる唇(円弧の管)を lip に入れる
+void wave(vec3 p,float t,float Hh,float z0,float z1,inout float h,inout float lip){
+  Hh*=smoothstep(9.,3.5,p.x)*smoothstep(-30.,-16.,p.x);   // 波には端(肩)がある。手前は平らな海
+  if(Hh<.02)return;
+  float zc=mix(z0,z1,t);
+  float Am=Hh*smoothstep(0.,.62,t);
+  float A=Am*(1.-smoothstep(.86,1.,t));
+  float c=smoothstep(.52,.86,t);
+  float s=Hh/2.6;
+  float dz=p.z-zc;
+  float w=dz>0.?mix(1.7,.85,c)*s:2.3*s;
+  h+=A*exp(-dz*dz/(w*w));
+  float R=.38*Am*(1.+.07*sin(p.x*.8+t*6.));
+  float g=smoothstep(.42,.6,t)*(1.-.85*smoothstep(.86,.98,t));
+  if(g<.001||R<.05)return;
+  vec2 C=vec2(zc+.9*R,A-R);
+  vec2 q=vec2(p.z,p.y)-C;
+  float phi=atan(q.x,q.y);
+  float sw=c*2.9;
+  float th0=R*.34*g,th1=R*.07*g;
+  float d;
+  if(phi>=-.9&&phi<=sw){
+    float f=(phi+.9)/(sw+.9);
+    d=abs(length(q)-R)-mix(th0,th1,f);
+  }else{
+    vec2 e0=R*vec2(sin(-.9),cos(-.9)),e1=R*vec2(sin(sw),cos(sw));
+    d=min(length(q-e0)-th0,length(q-e1)-th1);
+  }
+  lip=min(lip,d);
+}
+float spray(vec3 p){
+  float R=.38*uH;
+  vec2 tip=vec2(mix(-3.5,2.,.86)+1.14*R,uH-1.97*R);
+  float cell=.5,id=floor(p.x/cell),d=1e3;
+  for(int k=-1;k<=1;k++){
+    float i=id+float(k);
+    float cx=(i+.5)*cell;
+    float tl=fract(uTm-cx*.012);
+    vec3 hs=hash3(i);
+    float ts=(tl-.86)*60.-hs.z*.6;
+    if(ts>0.&&ts<2.8&&cx<4.5){
+      float vz=1.+1.8*hs.y,vy=1.5+2.6*hs.x;
+      vec3 c=vec3(cx+(hs.x-.5)*cell*.8,tip.y+vy*ts-1.5*ts*ts,tip.x+vz*ts);
+      float r=(.035+.075*hs.y)*(1.-smoothstep(1.5,2.8,ts));
+      d=min(d,length(p-c)-r);
+      vec3 c2=c+vec3((hs.y-.5)*.3,-.2*hs.z,.25*hs.x);
+      d=min(d,length(p-c2)-r*.6);
+    }
+  }
+  return d;
+}
+float map(vec3 p){
+  if(p.y>uH*1.12+.4)return p.y-uH*1.12;
+  float h=rip(p),lip=1e3;
+  wave(p,fract(uTm-p.x*.012),uH,-3.5,2.,h,lip);
+  wave(p,fract(uTm+.5-p.x*.009),uH*.58,-12.,-7.5,h,lip);
+  float d=smin((p.y-h)*.38,lip,.22);
+  if(p.z>.3&&p.y<uH)d=min(d,spray(p));
+  return d;
+}
+vec3 nrm(vec3 p){vec2 e=vec2(.0025,-.0025);
+  return normalize(e.xyy*map(p+e.xyy)+e.yyx*map(p+e.yyx)+e.yxy*map(p+e.yxy)+e.xxx*map(p+e.xxx));}
+vec3 sky(vec3 d){
+  float y=max(d.y,0.);
+  vec3 c=mix(uHor,uSky,pow(y,.6));
+  float s=max(dot(d,uSun),0.);
+  c+=vec3(1.,.98,.95)*(pow(s,6.)*.12+pow(s,60.)*.25+pow(s,900.)*.6);
+  return c;
+}
+float caus(vec2 q){
+  float a=sin(q.x*2.1+uT*.7+sin(q.y*1.7+uT*.5))+sin(q.y*2.3-uT*.6+sin(q.x*1.3-uT*.4));
+  return pow(1.-abs(a*.5),5.);
+}
+vec3 floorCol(vec2 q,float dist){
+  vec3 c=uFloor*(.8+.4*caus(q*.9));
+  return mix(c,uHor,1.-exp(-dist*.03));
+}
+vec3 env(vec3 o,vec3 d){
+  if(d.y>=0.)return sky(d);
+  if(o.y>.05){ // 外から海へ向かう: 遠くの海面
+    float f=pow(1.-min(-d.y*3.,1.),3.);
+    return mix(mix(uFloor,uSky,.5),uHor,f);
+  }
+  float k=(FLOOR-o.y)/d.y;
+  vec3 q=o+d*k;
+  return floorCol(q.xz,k);
+}
+vec3 spec(float h){return .5+.5*cos(6.2832*(h+vec3(0.,.33,.67)));}
+vec3 rainbow(vec3 n,vec3 rd,float edge){
+  vec3 L=normalize(vec3(uSun.x,uSun.y,0.)+vec3(0.,0.,.0001));
+  float h=.62+.32*dot(normalize(n.xy+1e-4),L.xy)+.18*edge;
+  return mix(vec3(1.),spec(h),.72);
+}
+void main(){
+  vec2 uv=(v*uRes-.5*uRes)/uRes.y;
+  vec3 ro=uCam;
+  vec3 fw=normalize(uTgt-ro),rt=normalize(cross(fw,vec3(0.,1.,0.))),up=cross(rt,fw);
+  vec3 rd=normalize(fw*1.35+uv.x*rt+uv.y*up);
+  float t=.0;bool hit=false;
+  for(int i=0;i<130;i++){
+    vec3 p=ro+rd*t;float d=map(p);
+    if(d<.0012*t+.0008){hit=true;break;}
+    t+=d;if(t>55.)break;
+  }
+  vec3 col;float depth;
+  if(!hit){
+    if(rd.y<0.){ // 遠くの海面(解析的に)
+      float k=-ro.y/rd.y;depth=k;
+      vec3 n=normalize(vec3(.02*sin(k*.7+uT),1.,.02*cos(k*.5-uT)));
+      float F=.02+.98*pow(1.-max(dot(n,-rd),0.),5.);
+      col=mix(mix(uFloor,uSky,.45),sky(reflect(rd,n)),F);
+      col=mix(col,uHor,1.-exp(-k*.025));
+    }else{col=sky(rd);depth=80.;}
+  }else{
+    vec3 p=ro+rd*t;depth=t;
+    vec3 n=nrm(p);
+    float ndv=max(dot(n,-rd),0.);
+    float F=.03+.97*pow(1.-ndv,5.);
+    vec3 refl=sky(reflect(rd,n));
+    // ガラスの中を通る
+    vec3 ri=refract(rd,n,1./1.33);
+    float s=.03;vec3 q=p;bool ex=false,fl=false;
+    for(int i=0;i<56;i++){
+      q=p+ri*s;
+      if(q.y<FLOOR){fl=true;break;}
+      float d=-map(q);
+      if(d<.002&&s>.06){ex=true;break;}
+      s+=clamp(d,.03,.35);
+    }
+    if(!ex)fl=true;   // 抜けきれなければ底まで
+    vec3 tr;
+    if(fl){
+      float k=(FLOOR-p.y)/ri.y;
+      // 分散: 色ごとに底の当たる位置が少しずれる
+      vec3 dr=refract(rd,n,1./1.30),db=refract(rd,n,1./1.37);
+      float kr=(FLOOR-p.y)/dr.y,kb=(FLOOR-p.y)/db.y;
+      tr=vec3(floorCol((p+dr*kr).xz,t+kr).r,floorCol((p+ri*k).xz,t+k).g,floorCol((p+db*kb).xz,t+kb).b);
+    }else{
+      vec3 no=nrm(q);
+      vec3 og=refract(ri,-no,1.33);
+      if(dot(og,og)<.01){tr=sky(reflect(ri,-no))*.96;}
+      else{
+        vec3 orr=refract(ri,-no,1.30),ob=refract(ri,-no,1.37);
+        if(dot(orr,orr)<.01)orr=og;if(dot(ob,ob)<.01)ob=og;
+        tr=vec3(env(q,orr).r,env(q,og).g,env(q,ob).b);
+      }
+      // 出口の縁(ガラスの中から見た縁)も色に分かれる
+      float ex2=pow(1.-abs(dot(no,ri)),3.);
+      tr=mix(tr,tr*rainbow(-no,ri,ex2)*1.06,ex2*.6*exp(-s*1.3));
+    }
+    tr*=exp(-s*vec3(.025,.035,.012));
+    float thin=exp(-s*1.3);   // ガラスが薄いほど色に分かれる
+    thin*=smoothstep(20.,8.,t);   // 遠くの細かいさざ波では分けない(水平線のちらつき防止)
+    col=mix(tr,refl,F);
+    col+=vec3(1.)*pow(max(dot(reflect(rd,n),uSun),0.),120.)*.5;
+    // 縁でだけ虹
+    float edge=pow(1.-ndv,2.4);
+    col=mix(col,col*rainbow(n,rd,edge)*1.12+.04,smoothstep(.12,.9,edge)*.9*thin);
+    col=mix(col,uHor,1.-exp(-t*.02));
+  }
+  o=vec4(col,clamp(depth/80.,0.,1.));
+}`;
+
+// ===== 2枚目: ピント(被写界深度) =====
+var FS_DOF=`#version 300 es
+precision highp float;
+in vec2 v;out vec4 o;
+uniform sampler2D uTex;uniform vec2 uRes;uniform float uFocus,uAp;
+float coc(float d){return min(uAp*abs(1./uFocus-1./max(d,.5)),.045);}
+void main(){
+  vec4 c0=texture(uTex,v);
+  float r0=coc(c0.a*80.);
+  vec3 acc=c0.rgb;float wsum=1.;
+  float asp=uRes.y/uRes.x;
+  if(r0>.0012){
+    for(int i=1;i<40;i++){
+      float fi=float(i);
+      float rr=sqrt(fi/40.)*r0;
+      float an=fi*2.39996;
+      vec2 off=vec2(cos(an)*asp,sin(an))*rr;
+      vec4 s=texture(uTex,v+off);
+      float rs=coc(s.a*80.);
+      float w=smoothstep(rr-.004,rr,max(rs,r0*.6));
+      // 明るい縁はボケると光の輪になる
+      float lum=dot(s.rgb,vec3(.3,.5,.2));
+      w*=1.+smoothstep(.93,1.,lum)*1.5;
+      acc+=s.rgb*w;wsum+=w;
+    }
+  }
+  vec3 col=acc/wsum;
+  col+=(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-.5)/255.;
+  o=vec4(col,1.);
+}`;
+
+function sh(type,src){var s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)){console.error(gl.getShaderInfoLog(s));showHint('シェーダーの準備に失敗しました',1e9);throw new Error(gl.getShaderInfoLog(s));}return s;}
+function prog(fs){var p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,VS));gl.attachShader(p,sh(gl.FRAGMENT_SHADER,fs));
+  gl.bindAttribLocation(p,0,'a');gl.linkProgram(p);var u={},n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);
+  for(var i=0;i<n;i++){var nm=gl.getActiveUniform(p,i).name;u[nm]=gl.getUniformLocation(p,nm);}return {p:p,u:u};}
+var PS=prog(FS_SCENE),PD=prog(FS_DOF);
+var vb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,vb);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+
+var tex=gl.createTexture(),fbo=gl.createFramebuffer(),fw=0,fh=0;
+var SCALE=.55;   // 海を描く解像度(重ければ自動で下げる)
+function resize(){
+  var dpr=Math.min(window.devicePixelRatio||1,2);
+  var W=Math.round(innerWidth*dpr),Hh=Math.round(innerHeight*dpr);
+  if(cv.width!==W||cv.height!==Hh){cv.width=W;cv.height=Hh;}
+  var w=Math.round(Math.max(W*SCALE,innerWidth*.6)),h=Math.round(Math.max(Hh*SCALE,innerHeight*.6));   // 下げても画面の0.6倍は保つ
+  if(w!==fw||h!==fh){fw=w;fh=h;
+    gl.bindTexture(gl.TEXTURE_2D,tex);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,fw,fh,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,tex,0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);}
+}
+addEventListener('resize',resize);resize();
+
+// ===== 空気の色(✦で変わる) =====
+var PALS=[
+  {sky:[.84,.83,.95],hor:[.955,.945,.985],flo:[.86,.84,.94]},   // ラベンダー
+  {sky:[.96,.86,.86],hor:[.995,.96,.94],flo:[.95,.88,.87]},    // 桃
+  {sky:[.82,.93,.92],hor:[.96,.99,.98],flo:[.85,.93,.92]},     // 薄荷
+  {sky:[.89,.88,.9],hor:[.985,.98,.975],flo:[.9,.89,.9]}       // 真珠
+];
+var palI=0,pal=JSON.parse(JSON.stringify(PALS[0])),sun=[-.45,.42,-.78];
+function lerp3(a,b,k){for(var i=0;i<3;i++)a[i]+=(b[i]-a[i])*k;}
+
+// ===== 時間 =====
+var fastStart=performance.now();
+var PH=Q.get('ph');   // 確認用: ?ph=0.8 で位相を固定
+function phase(){ // 大波の位相(x=0で、0.86の瞬間に砕ける=毎分0秒)
+  if(PH!==null)return parseFloat(PH)%1;
+  if(FAST)return ((performance.now()-fastStart)/1000/PERIOD+.5)%1;
+  var d=new Date();var s=d.getSeconds()+d.getMilliseconds()/1000;
+  return (s/60+.86)%1;
+}
+function smooth(a,b,x){x=Math.min(Math.max((x-a)/(b-a),0),1);return x*x*(3-2*x);}
+
+// ===== ピント =====
+var focus=8,focusOverride=null,overrideUntil=0;
+function autoFocus(tm,T){
+  var t=tm,zc=-3.5+5.5*t,A=H*smooth(0,.62,t)*(1-smooth(.86,1,t));
+  var near=Math.hypot(CAM[0]-2.5,CAM[1]-Math.max(A*.8,.6),CAM[2]-(zc+.6));   // 波の肩のあたり
+  var far=Math.hypot(CAM[0]+4,CAM[1]-.6,CAM[2]-(-9.5));
+  var cyc=(T%26)/26;   // 26秒で手前→奥→手前
+  var w=smooth(.32,.46,cyc)*(1-smooth(.82,.96,cyc));
+  var gripNear=smooth(.74,.82,t)*(1-smooth(.96,1,t));   // 砕ける前後は手前の大波
+  w*=1-gripNear;
+  return near+(far-near)*w;
+}
+cv.addEventListener('pointerdown',function(e){
+  if(APKit.isUI&&APKit.isUI(e.clientX,e.clientY))return;
+  var x=Math.floor(e.clientX/innerWidth*fw),y=Math.floor((1-e.clientY/innerHeight)*fh);
+  var px=new Uint8Array(4);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);gl.readPixels(x,y,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px);gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+  focusOverride=Math.max(px[3]/255*80,1.5);overrideUntil=performance.now()+7000;
+});
+
+// ===== 描画 =====
+var t0=performance.now(),last=t0,slow=0,fastF=0;
+function frame(now){
+  var dt=Math.min((now-last)/1000,.1);last=now;
+  // 重さに合わせて解像度を調整
+  if(dt>.028)slow++;else if(dt<.015)fastF++;
+  if(slow>40&&SCALE>.3){SCALE=Math.max(.3,SCALE*.85);slow=0;fastF=0;resize();}
+  if(fastF>240&&SCALE<.6){SCALE=Math.min(.6,SCALE*1.08);slow=0;fastF=0;resize();}
+  var T=(now-t0)/1000*(FAST?2:1);
+  var tm=phase();
+  var P=PALS[palI];lerp3(pal.sky,P.sky,.03);lerp3(pal.hor,P.hor,.03);lerp3(pal.flo,P.flo,.03);
+  var target=(focusOverride!==null&&now<overrideUntil)?focusOverride:autoFocus(tm,T);
+  if(now>=overrideUntil)focusOverride=null;
+  focus+=(target-focus)*Math.min(1,dt*1.6);
+  var cam=[CAM[0]+Math.sin(T*.05)*.4,CAM[1]+Math.sin(T*.11)*.06,CAM[2]+Math.cos(T*.04)*.3];
+  // 1枚目
+  gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);gl.viewport(0,0,fw,fh);
+  gl.useProgram(PS.p);var u=PS.u;
+  gl.uniform2f(u.uRes,fw,fh);gl.uniform1f(u.uT,T);gl.uniform1f(u.uTm,tm);gl.uniform1f(u.uH,H);
+  var tg=[TGT[0],TGT[1],innerWidth<innerHeight?1.5:TGT[2]];   // 縦画面では巻いた唇が真ん中に来るように
+  gl.uniform3fv(u.uCam,cam);gl.uniform3fv(u.uTgt,tg);
+  gl.uniform3fv(u.uSky,pal.sky);gl.uniform3fv(u.uHor,pal.hor);gl.uniform3fv(u.uFloor,pal.flo);
+  var sl=Math.hypot(sun[0],sun[1],sun[2]);gl.uniform3f(u.uSun,sun[0]/sl,sun[1]/sl,sun[2]/sl);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+  // 2枚目
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,cv.width,cv.height);
+  gl.useProgram(PD.p);u=PD.u;
+  gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tex);gl.uniform1i(u.uTex,0);
+  gl.uniform2f(u.uRes,cv.width,cv.height);gl.uniform1f(u.uFocus,focus);gl.uniform1f(u.uAp,Q.get('dof')==='0'?0:.42);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+  var d=new Date();timeEl.textContent=('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+var wl=null;
+function wake(){if(navigator.wakeLock&&!wl&&document.visibilityState==='visible')navigator.wakeLock.request('screen').then(function(l){wl=l;l.addEventListener('release',function(){wl=null;});}).catch(function(){});}
+document.addEventListener('visibilitychange',wake);addEventListener('pointerdown',wake);wake();
+
+APKit.init({
+  canvas:cv, gifName:'pale-break-loop', clockFormat:'spec',
+  dock:true, autoHide:true, fullscreenButton:false,
+  buttons:[
+    {label:'✦',name:'mutate',onClick:function(){palI=(palI+1)%PALS.length;sun=[(Math.random()-.5)*1.2,.3+Math.random()*.3,-.8];}}   // 空気の色を変える
+  ]
+});
+showHint('この海の水は、色のないガラス<br>光は縁でしか色に分かれない<br><br>毎分0秒に大きな波が砕ける<br>タップした所にピントが合う',9000);
+})();
+</script>
+</body>
+</html>
