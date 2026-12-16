@@ -1,12 +1,13 @@
 <!DOCTYPE html>
 <!-- PALE BREAK — クロちゃん(Claude)作の試作。2026/12/16 おっちゃん依頼「何か作って」(marioecg氏の、淡い地に縁だけ虹色のレンズがピントを行き来する動画が参考。形は借りず、良さだけもらう) -->
 <!-- 世界の法則: この海の水は色のないガラス。光は縁でしか色に分かれない。だから虹は、波の縁としぶきの細い所にだけ出る -->
-<!-- 時計: 大きな波が1分に1回、毎分0秒に砕ける。奥の小さな波は毎分30秒に砕ける。崩れは左から右へ数秒かけて走る(巻き波が岸沿いにほどけていく形)。
+<!-- 時計: 波は20秒ごとに砕け、3本に1本(毎分0秒)が一番大きい(2026/12/16 おっちゃん「もうちょい変化欲しい」)。奥の小さな波は40秒ごと。
+     空気の色は3分ごとに次の色へ移り、カメラは2分40秒かけて波の横⇄斜め前を回り込む。崩れは左から右へ数秒かけて走る(巻き波が岸沿いにほどけていく形)。
      ピントは手前の大波と奥の波を、ゆっくり行き来する(砕ける前後は手前の大波に合わせる)。タップした所にピントが合い、しばらくすると戻る。
      ✦=空気の色を変える(ラベンダー/桃/薄荷/真珠)。
      描き方: 1枚目のシェーダーで海をレイマーチ(波の本体=高さの場、巻き上がる唇=円弧の管、しぶき=小さな玉)。ガラスの中は屈折して通り抜け、
      出口で赤・緑・青を少しずつ違う角度に曲げる(分散)。縁の色は面の向きと光の向きから出る。2枚目のシェーダーで距離に応じてぼかす(被写界深度)。
-     確認用: ?fast=1 で10秒に1回大波が砕ける。WebGL2・音なし・Wake Lock・録画用にpreserveDrawingBuffer -->
+     確認用: ?fast=1 で5秒ごとに波が砕ける。WebGL2・音なし・Wake Lock・録画用にpreserveDrawingBuffer -->
 <html lang="ja">
 <head>
 <meta charset="utf-8">
@@ -29,7 +30,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:
 (function(){
 var cv=document.getElementById('c'),hint=document.getElementById('hint'),timeEl=document.getElementById('time');
 var Q=new URLSearchParams(location.search),FAST=Q.get('fast')==='1';
-var PERIOD=FAST?10:60;   // 大波の周期(秒)
+var PERIOD=FAST?5:20;   // 波の周期(秒)。3本に1本(毎分0秒)が大波
 function showHint(s,ms){hint.innerHTML=s;hint.classList.add('on');setTimeout(function(){hint.classList.remove('on');},ms);}
 var gl=cv.getContext('webgl2',{preserveDrawingBuffer:true,antialias:false,alpha:false,depth:false,stencil:false});
 if(!gl){showHint('この端末では表示できないみたい(WebGL2が必要)',1e9);return;}
@@ -43,13 +44,14 @@ var VS='#version 300 es\nin vec2 a;out vec2 v;void main(){v=a*.5+.5;gl_Position=
 var FS_SCENE=`#version 300 es
 precision highp float;
 in vec2 v;out vec4 o;
-uniform vec2 uRes;uniform float uT,uTm,uH;
+uniform vec2 uRes;uniform float uT,uW,uH,uSpray;
 uniform vec3 uCam,uTgt,uSky,uHor,uFloor,uSun;
 #define FLOOR -1.9
 float smin(float a,float b,float k){float h=clamp(.5+.5*(b-a)/k,0.,1.);return mix(b,a,h)-k*h*(1.-h);}
 vec3 hash3(float n){return fract(sin(vec3(n,n+17.31,n+41.7))*vec3(43758.5453,22578.145,19642.349));}
 float rip(vec3 p){return .028*(sin(p.x*1.3+p.z*.7+uT*.9)+sin(-p.x*.6+p.z*1.9+uT*1.3))+.012*sin(p.x*3.1-p.z*2.3+uT*1.7);}
 // 1つの波: 高さの場に足し、巻き上がる唇(円弧の管)を lip に入れる
+float ampOf(float idx){return mod(idx,3.)<.5?1.:.7;}   // 3本に1本(毎分0秒)が一番大きい
 void wave(vec3 p,float t,float Hh,float z0,float z1,inout float h,inout float lip){
   Hh*=smoothstep(9.,3.5,p.x)*smoothstep(-30.,-16.,p.x);   // 波には端(肩)がある。手前は平らな海
   if(Hh<.02)return;
@@ -80,15 +82,16 @@ void wave(vec3 p,float t,float Hh,float z0,float z1,inout float h,inout float li
   lip=min(lip,d);
 }
 float spray(vec3 p){
-  float R=.38*uH;
-  vec2 tip=vec2(mix(-3.5,2.,.86)+1.14*R,uH-1.97*R);
   float cell=.5,id=floor(p.x/cell),d=1e3;
   for(int k=-1;k<=1;k++){
     float i=id+float(k);
     float cx=(i+.5)*cell;
-    float tl=fract(uTm-cx*.012);
-    vec3 hs=hash3(i);
-    float ts=(tl-.86)*60.-hs.z*.6;
+    float wl=uW-cx*.012;
+    float tl=fract(wl),Hh=uH*ampOf(floor(wl));
+    float R=.38*Hh;
+    vec2 tip=vec2(mix(-3.5,2.,.86)+1.14*R,Hh-1.97*R);
+    vec3 hs=hash3(i+floor(wl)*7.);
+    float ts=(tl-.86)*20.-hs.z*.5;
     if(ts>0.&&ts<2.8&&cx<4.5){
       float vz=1.+1.8*hs.y,vy=1.5+2.6*hs.x;
       vec3 c=vec3(cx+(hs.x-.5)*cell*.8,tip.y+vy*ts-1.5*ts*ts,tip.x+vz*ts);
@@ -102,11 +105,14 @@ float spray(vec3 p){
 }
 float map(vec3 p){
   if(p.y>uH*1.12+.4)return p.y-uH*1.12;
-  float h=rip(p),lip=1e3;
-  wave(p,fract(uTm-p.x*.012),uH,-3.5,2.,h,lip);
-  wave(p,fract(uTm+.5-p.x*.009),uH*.58,-12.,-7.5,h,lip);
+  float h=rip(p);
+  if(p.x>9.2)return (p.y-h)*.7;   // 波の端より手前は平らな海
+  float lip=1e3;
+  float wl=uW-p.x*.012;
+  wave(p,fract(wl),uH*ampOf(floor(wl)),-3.5,2.,h,lip);
+  if(p.z<-3.)wave(p,fract(uW*.5+.25-p.x*.009),uH*.58,-12.,-7.5,h,lip);
   float d=smin((p.y-h)*.38,lip,.22);
-  if(p.z>.3&&p.y<uH)d=min(d,spray(p));
+  if(uSpray>.5&&p.z>.3&&p.y<uH)d=min(d,spray(p));
   return d;
 }
 vec3 nrm(vec3 p){vec2 e=vec2(.0025,-.0025);
@@ -148,7 +154,7 @@ void main(){
   vec3 fw=normalize(uTgt-ro),rt=normalize(cross(fw,vec3(0.,1.,0.))),up=cross(rt,fw);
   vec3 rd=normalize(fw*1.35+uv.x*rt+uv.y*up);
   float t=.0;bool hit=false;
-  for(int i=0;i<130;i++){
+  for(int i=0;i<100;i++){
     vec3 p=ro+rd*t;float d=map(p);
     if(d<.0012*t+.0008){hit=true;break;}
     t+=d;if(t>55.)break;
@@ -170,13 +176,14 @@ void main(){
     vec3 refl=sky(reflect(rd,n));
     // ガラスの中を通る
     vec3 ri=refract(rd,n,1./1.33);
-    float s=.03;vec3 q=p;bool ex=false,fl=false;
-    for(int i=0;i<56;i++){
+    float s=.03;vec3 q=p;bool ex=false,fl=false,ins=false;
+    for(int i=0;i<30;i++){
       q=p+ri*s;
       if(q.y<FLOOR){fl=true;break;}
       float d=-map(q);
-      if(d<.002&&s>.06){ex=true;break;}
-      s+=clamp(d,.03,.35);
+      if(d>.004)ins=true;
+      if(ins&&d<.002){ex=true;break;}   // 一度ちゃんと中に入ってから出る
+      s+=clamp(d,.05,.45);
     }
     if(!ex)fl=true;   // 抜けきれなければ底まで
     vec3 tr;
@@ -224,9 +231,9 @@ void main(){
   vec3 acc=c0.rgb;float wsum=1.;
   float asp=uRes.y/uRes.x;
   if(r0>.0012){
-    for(int i=1;i<40;i++){
+    for(int i=1;i<26;i++){
       float fi=float(i);
-      float rr=sqrt(fi/40.)*r0;
+      float rr=sqrt(fi/26.)*r0;
       float an=fi*2.39996;
       vec2 off=vec2(cos(an)*asp,sin(an))*rr;
       vec4 s=texture(uTex,v+off);
@@ -253,12 +260,12 @@ var vb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,vb);gl.bufferData(gl.ARRA
 gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
 
 var tex=gl.createTexture(),fbo=gl.createFramebuffer(),fw=0,fh=0;
-var SCALE=.55;   // 海を描く解像度(重ければ自動で下げる)
+var SCALE=.45;   // 海を描く解像度(重ければ自動で下げる)
 function resize(){
   var dpr=Math.min(window.devicePixelRatio||1,2);
   var W=Math.round(innerWidth*dpr),Hh=Math.round(innerHeight*dpr);
   if(cv.width!==W||cv.height!==Hh){cv.width=W;cv.height=Hh;}
-  var w=Math.round(Math.max(W*SCALE,innerWidth*.6)),h=Math.round(Math.max(Hh*SCALE,innerHeight*.6));   // 下げても画面の0.6倍は保つ
+  var w=Math.round(Math.max(W*SCALE,innerWidth*.5)),h=Math.round(Math.max(Hh*SCALE,innerHeight*.5));   // 下げても画面の0.5倍は保つ
   if(w!==fw||h!==fh){fw=w;fh=h;
     gl.bindTexture(gl.TEXTURE_2D,tex);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,fw,fh,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
@@ -280,21 +287,21 @@ function lerp3(a,b,k){for(var i=0;i<3;i++)a[i]+=(b[i]-a[i])*k;}
 
 // ===== 時間 =====
 var fastStart=performance.now();
-var PH=Q.get('ph');   // 確認用: ?ph=0.8 で位相を固定
-function phase(){ // 大波の位相(x=0で、0.86の瞬間に砕ける=毎分0秒)
+var PH=Q.get('ph');   // 確認用: ?ph=0.8 で位相を固定(大波)
+function waveW(){ // 波の通し番号+位相(x=0で、位相0.86の瞬間に砕ける。番号が3の倍数=毎分0秒の大波)
   if(PH!==null)return parseFloat(PH)%1;
-  if(FAST)return ((performance.now()-fastStart)/1000/PERIOD+.5)%1;
-  var d=new Date();var s=d.getSeconds()+d.getMilliseconds()/1000;
-  return (s/60+.86)%1;
+  if(FAST)return ((performance.now()-fastStart)/1000/PERIOD+.5)%30;
+  var d=new Date();var s=(d.getMinutes()%10)*60+d.getSeconds()+d.getMilliseconds()/1000;
+  return (s/PERIOD+.86)%30;
 }
 function smooth(a,b,x){x=Math.min(Math.max((x-a)/(b-a),0),1);return x*x*(3-2*x);}
 
 // ===== ピント =====
 var focus=8,focusOverride=null,overrideUntil=0;
-function autoFocus(tm,T){
-  var t=tm,zc=-3.5+5.5*t,A=H*smooth(0,.62,t)*(1-smooth(.86,1,t));
-  var near=Math.hypot(CAM[0]-2.5,CAM[1]-Math.max(A*.8,.6),CAM[2]-(zc+.6));   // 波の肩のあたり
-  var far=Math.hypot(CAM[0]+4,CAM[1]-.6,CAM[2]-(-9.5));
+function autoFocus(w,T,cam){
+  var t=w%1,amp=(Math.floor(w)%3===0)?1:.7,zc=-3.5+5.5*t,A=H*amp*smooth(0,.62,t)*(1-smooth(.86,1,t));
+  var near=Math.hypot(cam[0]-2.5,cam[1]-Math.max(A*.8,.6),cam[2]-(zc+.6));   // 波の肩のあたり
+  var far=Math.hypot(cam[0]+4,cam[1]-.6,cam[2]-(-9.5));
   var cyc=(T%26)/26;   // 26秒で手前→奥→手前
   var w=smooth(.32,.46,cyc)*(1-smooth(.82,.96,cyc));
   var gripNear=smooth(.74,.82,t)*(1-smooth(.96,1,t));   // 砕ける前後は手前の大波
@@ -318,17 +325,24 @@ function frame(now){
   if(slow>40&&SCALE>.3){SCALE=Math.max(.3,SCALE*.85);slow=0;fastF=0;resize();}
   if(fastF>240&&SCALE<.6){SCALE=Math.min(.6,SCALE*1.08);slow=0;fastF=0;resize();}
   var T=(now-t0)/1000*(FAST?2:1);
-  var tm=phase();
-  var P=PALS[palI];lerp3(pal.sky,P.sky,.03);lerp3(pal.hor,P.hor,.03);lerp3(pal.flo,P.flo,.03);
-  var target=(focusOverride!==null&&now<overrideUntil)?focusOverride:autoFocus(tm,T);
+  var w=waveW(),tm=w%1;
+  // 空気の色は3分ごとに次の色へ、40秒かけて移る(✦で1つ先へ)
+  var ds=Date.now()/1000*(FAST?6:1),k=ds/180,ki=Math.floor(k),kf=smooth(1-40/180,1,k-ki);
+  var A0=PALS[(ki+palI)%4],A1=PALS[(ki+palI+1)%4];
+  var P={sky:[0,0,0],hor:[0,0,0],flo:[0,0,0]};
+  ['sky','hor','flo'].forEach(function(n){for(var i=0;i<3;i++)P[n][i]=A0[n][i]+(A1[n][i]-A0[n][i])*kf;});
+  lerp3(pal.sky,P.sky,.03);lerp3(pal.hor,P.hor,.03);lerp3(pal.flo,P.flo,.03);
+  var tg=[TGT[0],TGT[1],innerWidth<innerHeight?1.5:TGT[2]];   // 縦画面では巻いた唇が真ん中に来るように
+  // カメラは2分40秒かけて、波の横(トンネルをのぞく)⇄斜め前(波の顔を見る)をゆっくり回り込む
+  var orb=.1+.26*(.5-.5*Math.cos(T*6.2832/160)),cd=14.1;
+  var cam=[tg[0]+Math.cos(orb)*cd,CAM[1]+Math.sin(T*.11)*.06+.35*Math.sin(orb),tg[2]+Math.sin(orb)*cd];
+  var target=(focusOverride!==null&&now<overrideUntil)?focusOverride:autoFocus(w,T,cam);
   if(now>=overrideUntil)focusOverride=null;
   focus+=(target-focus)*Math.min(1,dt*1.6);
-  var cam=[CAM[0]+Math.sin(T*.05)*.4,CAM[1]+Math.sin(T*.11)*.06,CAM[2]+Math.cos(T*.04)*.3];
   // 1枚目
   gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);gl.viewport(0,0,fw,fh);
   gl.useProgram(PS.p);var u=PS.u;
-  gl.uniform2f(u.uRes,fw,fh);gl.uniform1f(u.uT,T);gl.uniform1f(u.uTm,tm);gl.uniform1f(u.uH,H);
-  var tg=[TGT[0],TGT[1],innerWidth<innerHeight?1.5:TGT[2]];   // 縦画面では巻いた唇が真ん中に来るように
+  gl.uniform2f(u.uRes,fw,fh);gl.uniform1f(u.uT,T);gl.uniform1f(u.uW,w);gl.uniform1f(u.uSpray,(tm>.78||tm<.2)?1:0);gl.uniform1f(u.uH,H);
   gl.uniform3fv(u.uCam,cam);gl.uniform3fv(u.uTgt,tg);
   gl.uniform3fv(u.uSky,pal.sky);gl.uniform3fv(u.uHor,pal.hor);gl.uniform3fv(u.uFloor,pal.flo);
   var sl=Math.hypot(sun[0],sun[1],sun[2]);gl.uniform3f(u.uSun,sun[0]/sl,sun[1]/sl,sun[2]/sl);
@@ -352,10 +366,11 @@ APKit.init({
   canvas:cv, gifName:'pale-break-loop', clockFormat:'spec',
   dock:true, autoHide:true, fullscreenButton:false,
   buttons:[
-    {label:'✦',name:'mutate',onClick:function(){palI=(palI+1)%PALS.length;sun=[(Math.random()-.5)*1.2,.3+Math.random()*.3,-.8];}}   // 空気の色を変える
+    {label:'✦',name:'mutate',onClick:function(){palI=(palI+1)%PALS.length;   // 1つ先の色へ
+      sun=[(Math.random()-.5)*1.2,.3+Math.random()*.3,-.8];}}   // 空気の色を変える
   ]
 });
-showHint('この海の水は、色のないガラス<br>光は縁でしか色に分かれない<br><br>毎分0秒に大きな波が砕ける<br>タップした所にピントが合う',9000);
+showHint('この海の水は、色のないガラス<br>光は縁でしか色に分かれない<br><br>20秒ごとに波が砕け、毎分0秒は大波<br>タップした所にピントが合う',9000);
 })();
 </script>
 </body>
