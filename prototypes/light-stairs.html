@@ -113,15 +113,21 @@ bool prism(vec3 ro,vec3 rd,out float tN,out float tF,out int kN,out int kF){
   }
   return tN<tF&&tF>0.;
 }
-// まわりの明かり: ほぼ暗闇。上に大きな柔らかい明かり、奥にうっすら細い明かり(ガラスの形が見えるだけ)
+// まわりの明かり: 暗い部屋。床の高さの奥にだけうっすら明るい霞、左上に大きな四角い柔らかい明かり、
+// 右に細長い明かり(ガラスの面に、広い光と細い光の映り込みができる)
+vec3 softbox(vec3 d,vec3 L,vec3 T,float w,float hh){
+  float a=dot(d,L);if(a<=0.)return vec3(0.);
+  vec2 q=vec2(dot(d,T),dot(d,cross(L,T)))/a;
+  float m=smoothstep(w,w*.55,abs(q.x))*smoothstep(hh,hh*.55,abs(q.y));
+  return vec3(m*(.55+.45*smoothstep(-hh,hh,q.y)));
+}
 vec3 env(vec3 d){
-  vec3 c=vec3(.0016,.0019,.0026)*(1.+d.y);
-  float soft=pow(max(dot(d,normalize(vec3(-.35,1.,.25))),0.),40.);
-  c+=vec3(.55,.58,.62)*soft*.22;
-  float strip=smoothstep(.06,.0,abs(d.x-.55))*smoothstep(-.1,.25,d.y)*smoothstep(.9,.4,d.y);
-  c+=vec3(.9,.82,.7)*strip*.03;
-  float strip2=smoothstep(.05,.0,abs(d.z+.6))*smoothstep(.0,.3,d.y)*smoothstep(.8,.3,d.y);
-  c+=vec3(.55,.65,.85)*strip2*.06;
+  float hz=exp(-abs(d.y+.03)*4.5);
+  vec3 c=vec3(.0014,.0016,.0021)+vec3(.0072,.0068,.0068)*hz;
+  c+=vec3(.020,.021,.024)*smoothstep(.15,1.,d.y)*(.6+.4*d.x);
+  c+=vec3(.50,.52,.56)*softbox(d,normalize(vec3(-.45,.82,.36)),normalize(vec3(.62,.0,.78)),.42,.30)*.20;
+  c+=vec3(.95,.86,.74)*softbox(d,normalize(vec3(.90,.18,-.40)),normalize(vec3(.0,1.,.0)),.55,.035)*.10;
+  c+=vec3(.55,.65,.85)*softbox(d,normalize(vec3(-.30,.12,-.95)),normalize(vec3(.0,1.,.0)),.40,.025)*.07;
   return c;
 }
 // 床に落ちた虹の帯(x方向に色が並び、zはすき間の幅ぶん)
@@ -159,9 +165,46 @@ vec3 dial(vec3 p,float px){
   return c;
 }
 float pxAt(float t){return PXA*t;}
+// 漂う塵: プリズムのまわりの見えない球の殻の上に粒を置き、殻ごとゆっくり回す(粒が消えたり出たりしない)。
+// ピントの外れた粒は丸いボケになる。光の近くほど明るい
+vec3 motes(vec3 ro,vec3 rd,float tMax){
+  vec3 acc=vec3(0.);const vec3 C0=vec3(0.,.34,0.);
+  for(int k=0;k<4;k++){
+    float R=.30+float(k)*.27;
+    vec3 oc=ro-C0;float b=dot(oc,rd),cc=dot(oc,oc)-R*R,hh=b*b-cc;
+    if(hh<0.)continue;hh=sqrt(hh);
+    for(int s=0;s<2;s++){
+      float t=-b+(s==0?-hh:hh);
+      if(t<.04||t>tMax)continue;
+      vec3 q=ro+rd*t-C0;
+      float an=uT*.006*(1.+float(k)*.35)*(k%2==0?1.:-1.),ca=cos(an),sa=sin(an);
+      q.xz=mat2(ca,-sa,sa,ca)*q.xz;
+      vec3 n=q/R;
+      float N=7.+float(k)*3.;
+      float th=atan(n.z,n.x),ph=acos(clamp(n.y,-1.,1.));
+      vec2 g=vec2((th/TAU+.5)*N*2.,ph/PI*N),id=floor(g),f=fract(g)-.5;
+      float hs=fract(sin(dot(id+vec2(float(k)*17.3,float(k)*5.1),vec2(12.9898,78.233)))*43758.5453);
+      if(hs<.62)continue;
+      vec2 off=(vec2(fract(hs*13.17),fract(hs*71.73))-.5)*.36;
+      vec2 cs=vec2(TAU*R*max(sin(ph),.05)/(N*2.),PI*R/N);
+      // 粒の本当の位置(殻を回す前に戻す)と、視線からの距離
+      vec2 gp=(id+.5+off)/vec2(N*2.,N);float th2=(gp.x-.5)*TAU,ph2=gp.y*PI;
+      vec3 P=R*vec3(sin(ph2)*cos(th2),cos(ph2),sin(ph2)*sin(th2));
+      P.xz=mat2(ca,sa,-sa,ca)*P.xz;P+=C0;
+      float tp=dot(P-ro,rd);if(tp<.04)continue;
+      float d=length(cross(P-ro,rd));
+      float rad=min(.0012+pxAt(tp)*.9+DEF(tp)*tp*.8,.28*min(cs.x,cs.y));
+      float disc=smoothstep(rad,rad*.8,d)*(.8+.35*smoothstep(rad*.5,rad*.95,d));
+      float lit=exp(-dot(q.xz,q.xz)*3.)*(.4+.6*smoothstep(-.3,.4,q.y));
+      float e=(.5+.9*fract(hs*5.3))*pow(.0016/rad,1.15);
+      acc+=vec3(1.,.88,.74)*disc*lit*min(e,1.)*exp(-tp*.15);
+    }
+  }
+  return acc*.22;
+}
 // 光の板(すき間を通った薄い光)。視線が板を横切る所で明るさ/|cos| を足す
 vec3 sheets(vec3 ro,vec3 rd,float tMax,float tG0,float tG1,float soft){
-  vec3 acc=vec3(0.);
+  vec3 acc=vec3(0.),halo=vec3(0.);
   for(int i=0;i<160;i++){
     if(i>=uNS)break;
     vec4 A=texelFetch(uData,ivec2(i*3,0),0),C=texelFetch(uData,ivec2(i*3+1,0),0),D=texelFetch(uData,ivec2(i*3+2,0),0);
@@ -176,6 +219,11 @@ vec3 sheets(vec3 ro,vec3 rd,float tMax,float tG0,float tG1,float soft){
     float fx=uFront-(D.x+u);
     float fr=smoothstep(-.01,.04,fx);
     float zm=smoothstep(SLIT+.002+bl,SLIT-.008-bl,abs(p.z));
+    // 霞: 光のまわりの空気・ガラスの中がやわらかく明るむ(広くぼかした光の板)
+    float bh=bl+.05+.10*C.w;
+    float hz=smoothstep(-bh,bh,u)*smoothstep(-bh,bh,D.y-u)*fr*exp(-pow(max(abs(p.z)-SLIT,0.)/(.05+.09*C.w),2.));
+    float inG=(t>tG0&&t<tG1)?1.:0.;
+    halo+=C.rgb*hz*(.10+inG*C.w*.55)/max(abs(dn),.3);
     float w=inU*fr*zm;if(w<=0.)continue;
     // もやと塵: 光の進む向きに沿った筋と漂う粒
     vec4 tx=texture(uTex,vec2((D.x+u)*.55+uT*.003,p.z*1.4+float(i&3)*.17));
@@ -187,7 +235,7 @@ vec3 sheets(vec3 ro,vec3 rd,float tMax,float tG0,float tG1,float soft){
     float head=exp(-fx*fx/.0009)*.9*step(uSec,4.5);
     acc+=C.rgb*w*g*dens*thr*(1.+head);
   }
-  return acc*.006;
+  return acc*.006+halo*.006;
 }
 // 光が面に当たる所: z方向の細い光の線(入口と出口のきらめき)
 vec3 glints(vec3 ro,vec3 rd,float tMax){
@@ -221,8 +269,14 @@ vec3 behind(vec3 p,vec3 d){
   if(d.y<-.01){float t=-p.y/d.y;vec3 q=p+d*t;return floorCol(q,d,t,.004)*exp(-t*.3)+env(reflect(d,vec3(0,1,0)))*.04;}
   return env(d);
 }
-vec3 glassThrough(vec3 ro,vec3 rd,vec3 n,float eta){
-  vec3 d=refract(rd,n,1./eta);
+// ガラスの中のごく弱い揺らぎ(脈理)。面の向きをわずかにゆがめる
+vec3 wob(vec3 p,vec3 n){
+  vec2 w=texture(uTex,vec2(p.x*1.7+p.z*.9,p.y*1.3-p.z*.6)).rg-.5;
+  vec3 t1=normalize(cross(n,vec3(0,0,1))+vec3(0,1e-4,0)),t2=cross(n,t1);
+  return normalize(n+(w.x*t1+w.y*t2)*.055);
+}
+vec3 glassThrough(vec3 ro,vec3 rd,vec3 n,float eta,float ew){
+  vec3 d=refract(rd,wob(ro,n),1./eta);
   // 中から出る面を探す
   float tF=1e9;int kF=0;
   for(int k=0;k<5;k++){float dn=dot(NP[k],d);if(dn>1e-6){float t=(DP[k]-dot(NP[k],ro))/dn;if(t<tF){tF=t;kF=k;}}}
@@ -233,7 +287,10 @@ vec3 glassThrough(vec3 ro,vec3 rd,vec3 n,float eta){
     for(int k=0;k<5;k++){float dn=dot(NP[k],d);if(dn>1e-6){float t=(DP[k]-dot(NP[k],p))/dn;if(t<tF){tF=t;kF=k;}}}
     p=p+d*tF;nx=NP[kF];d2=refract(d,-nx,eta);if(dot(d2,d2)<.5)d2=reflect(d,-nx);
   }
-  return behind(p+d2*.001,d2);
+  // 奥の縁(ガラス越しに見える向こう側の角)。少し光をためて見える
+  float de=1e9;for(int k=0;k<5;k++){if(k==kF)continue;de=min(de,DP[k]-dot(NP[k],p));}
+  vec3 bk=env(reflect(d,-nx))*.6+vec3(.018,.019,.021);
+  return behind(p+d2*.001,d2)+bk*exp(-de/(ew*1.6))*.9;
 }
 void main(){
   setPlanes();
@@ -249,13 +306,17 @@ void main(){
     vec3 p=ro+rd*tN,n=NP[kN];
     float c=clamp(-dot(rd,n),0.,1.),F=.04+.96*pow(1.-c,5.);
     vec3 refl=env(reflect(rd,n));
-    vec3 gR=glassThrough(p,rd,n,1.64),gG=glassThrough(p,rd,n,1.665),gB=glassThrough(p,rd,n,1.70);
-    vec3 thr=vec3(gR.r*.7+gG.r*.3,gG.g*.6+(gR.g+gB.g)*.2,gB.b*.7+gG.b*.3);
-    // 縁(二番目に近い面までの距離)
-    float de=1e9;for(int k=0;k<5;k++){if(k==kN)continue;de=min(de,DP[k]-dot(NP[k],p));}
     float ew=.0007+pxAt(tN)*.9+DEF(tN)*tN*.5;
+    vec3 gR=glassThrough(p,rd,n,1.64,ew),gG=glassThrough(p,rd,n,1.665,ew),gB=glassThrough(p,rd,n,1.70,ew);
+    vec3 thr=vec3(gR.r*.7+gG.r*.3,gG.g*.6+(gR.g+gB.g)*.2,gB.b*.7+gG.b*.3);
+    // 縁: 角はわずかに丸い。丸みの向きで明かりを映すので、向きによって光ったり沈んだりする
+    float de=1e9;int kE=0;for(int k=0;k<5;k++){if(k==kN)continue;float dd=DP[k]-dot(NP[k],p);if(dd<de){de=dd;kE=k;}}
     float edge=exp(-de/ew);
-    vec3 ec=vec3(.16,.17,.19)*edge*(.35+.65*pow(1.-c,2.))+env(reflect(rd,n))*edge*2.;
+    vec3 nb=normalize(n+NP[kE]);
+    vec3 ec=(env(reflect(rd,nb))*3.2+vec3(.026,.027,.030)*(.3+.7*pow(1.-c,2.)))*edge;
+    // 面のうっすらした曇り(ほこり・指のあと)が明かりを拾う
+    float smg=texture(uTex,vec2(dot(p,vec3(1.,.0,.7))*2.1,dot(p,vec3(.0,1.,.4))*2.1+.31)).b;
+    refl*=1.+2.5*smg*smg;
     float thick=max(tF-tN,0.);col=thr*(1.-F)*.93*exp(-thick*vec3(1.1,.45,.55))+refl*F+ec;
     if(tFl<tEnd&&tFl>tF){}
   }else if(tFl<1e8){
@@ -269,7 +330,7 @@ void main(){
     vec3 rc=env(rr)*.6;
     if(prism(p,rr,rN,rF,k1,k2)&&rN>0.){vec3 q=p+rr*rN,n=NP[k1];
       float de=1e9;for(int k=0;k<5;k++){if(k==k1)continue;de=min(de,DP[k]-dot(NP[k],q));}
-      rc=env(reflect(rr,n))*.3+glassThrough(q,rr,n,1.65)*.85+vec3(.25)*exp(-de/(.0012+pxAt(tFl+rN)*1.5));}
+      rc=env(reflect(rr,n))*.3+glassThrough(q,rr,n,1.65,.0015+pxAt(tFl+rN)*1.5)*.85+vec3(.25)*exp(-de/(.0012+pxAt(tFl+rN)*1.5));}
     rc+=sheets(p,rr,3.,1e9,1e9,.004+blur*.5)+glints(p,rr,3.)*.6;
     float fog=exp(-tFl*.18);
     col=(c+rc*F*.85)*fog+env(rd)*(1.-fog);
@@ -277,6 +338,7 @@ void main(){
   // 空間の光の板ときらめき(ガラスの中の光も、ガラス越しに見える)
   col+=sheets(ro,rd,tEnd,hitP?tN:1e9,hitP?tF:1e9,0.);
   col+=glints(ro,rd,tEnd);
+  col+=motes(ro,rd,hitP?tN:tEnd);
   o=vec4(col*uFade*uOS,1.);
 }`;
 /*FS-END*/
