@@ -51,6 +51,7 @@ uniform float uT,uW,uH,uFixIdx,uPer,uZOff;   // uZOff=奥の波の列のずれ(�
 uniform vec3 uSky,uHor,uZen,uSun,uWat,uCam;
 uniform vec2 uTip[3];uniform float uTipBase;
 #define KX .012
+#define ENC .5   // 明るさを半分にして書く(0〜2の明るさをしまえる。まぶしい所は1を超える)
 float hash12(vec2 p){vec3 p3=fract(vec3(p.xyx)*.1031);p3+=dot(p3,p3.yzx+33.33);return fract((p3.x+p3.y)*p3.z);}
 vec3 hash3(float n){return fract(sin(vec3(n,n+17.31,n+41.7))*vec3(43758.5453,22578.145,19642.349));}
 float vnoise(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.-2.*f);
@@ -66,9 +67,17 @@ vec4 wp(float idx){
   return P;
 }
 float shoulder(float x){return smoothstep(15.,7.,x)*smoothstep(-58.,-40.,x);}
+// 海の起伏: 大きなうねり + いろいろな向きの尖った小波(本当に盛り上がる。速さは深い海の波の速さ)
 float swell(vec2 q){
-  return .06*sin(dot(q,vec2(.35,.94))*1.1-uT*1.2)+.04*sin(dot(q,vec2(-.6,.8))*1.7-uT*1.6)
-        +.025*sin(dot(q,vec2(.92,.4))*2.6-uT*2.1)+.015*sin(dot(q,vec2(-.2,.98))*4.1-uT*2.7);
+  float h=.07*sin(dot(q,vec2(.35,.94))*1.1-uT*1.2)+.05*sin(dot(q,vec2(-.6,.8))*1.7-uT*1.6);
+  float a=.05,k=2.4;
+  for(int i=0;i<5;i++){
+    float an=float(i)*1.93+.7;vec2 d=normalize(vec2(cos(an),sin(an)*.6+.75));
+    float s=.5+.5*sin(dot(d,q)*k-uT*sqrt(9.8*k)*.55+float(i)*2.1);
+    h+=a*(2.*s*s*s-.7);   // 波頭がとがり、谷はなだらか
+    a*=.66;k*=1.45;
+  }
+  return h;
 }
 vec2 swellGrad(vec2 q){vec2 e=vec2(.05,0.);return vec2(swell(q+e.xy)-swell(q-e.xy),swell(q+e.yx)-swell(q-e.yx))/.1;}
 vec2 fineSlope(vec2 q){
@@ -104,7 +113,7 @@ vec3 sky(vec3 d){
   vec3 cc=mix(mix(uHor,vec3(1.),.6),mix(uSky,uZen,.35),smoothstep(-.02,.08,cl2-cl)*.8);
   c=mix(c,cc,cm*.75);
   float s=max(dot(d,uSun),0.);
-  c+=vec3(1.,.97,.92)*(pow(s,6.)*.03+pow(s,300.)*.06+pow(s,3000.)*.5);
+  c+=vec3(1.,.97,.92)*(pow(s,6.)*.035+pow(s,300.)*.12+pow(s,3000.)*2.2);   // 太陽はまぶしく
   return c;
 }
 vec3 skyLite(vec3 d){   // 反射用の軽い空(雲なし)
@@ -167,17 +176,17 @@ vec3 prismBand(vec3 p){
 }
 // 海の面の色(空・遠い海・波の網の平らな所で共通)
 vec3 seaShade(vec3 p,vec3 rd,float dist){
-  vec2 g=swellGrad(p.xz)*.8+fineSlope(p.xz)*exp(-dist*.05);
+  vec2 g=swellGrad(p.xz)*mix(1.,.35,smoothstep(25.,90.,dist))+fineSlope(p.xz)*exp(-dist*.05);
   g+=(vec2(vnoise(p.xz*.32+uT*.06),vnoise(p.xz*.32+vec2(7.1,2.3)-uT*.05))-.5)*.16;   // 大きなむら: 縞が規則正しくならないように
   vec3 n=normalize(vec3(-g.x,1.,-g.y));
   float F=.02+.98*pow(1.-max(dot(n,-rd),0.),5.);
   vec3 c=mix(deepCol()*1.05,skyLite(reflect(rd,n)),F);
   vec3 hv=normalize(uSun-rd);
-  c+=vec3(1.,.98,.94)*pow(max(dot(n,hv),0.),1400.)*.9*exp(-dist*.02);
+  c+=vec3(1.,.97,.9)*(pow(max(dot(n,hv),0.),1400.)*3.+pow(max(dot(n,hv),0.),160.)*.12)*exp(-dist*.015);   // 海のきらめき(まぶしく)
   vec3 lp=p-vec3(0.,0.,uZOff);
   c+=prismBand(lp)*exp(-dist*.03);
   float fm=foamAt(lp);
-  c=mix(c,vec3(.97)*(.88+.12*vnoise(p.xz*9.)),fm*.92);   // 泡
+  c=mix(c,vec3(1.08)*(.88+.12*vnoise(p.xz*9.)),fm*.92);   // 泡
   return mix(c,uHor,1.-exp(-dist*.016));
 }
 `;
@@ -186,7 +195,7 @@ vec3 seaShade(vec3 p,vec3 rd,float dist){
 var WAVE_VS=`#version 300 es
 `+COMMON+`
 in vec2 aUV;
-out vec3 vPos,vN;out float vReg,vThick,vHgt,vAl,vLip;
+out vec3 vPos,vN;out float vReg,vThick,vHgt,vAl,vLip,vOcc;
 struct Sec{vec2 S,E;float a0,fb,fc,a1,fl,b0,b1,b2,b3,b4,ll,th0,th1,zc,A,s,wb,yT;};
 Sec makeSec(float t,float Hh,vec4 P,float claw){
   Sec c;c.s=max(Hh,1e-3)/2.6;float kc=smoothstep(.86,1.,t);
@@ -227,17 +236,18 @@ vec2 faceP(Sec c,float f){   // 前の面: f=0 根元(谷) → 1 頂上
   return p+arcD(A0,a)*c.fl*g;
 }
 // 断面の一本の線を v(0..1) でたどる: 背中 → 唇の外側 → 先 → 唇の内側(トンネルの天井) → 前の面 → 前の海
-vec2 profile(Sec c,float v,out float reg,out float thick){
+vec2 profile(Sec c,float v,out float reg,out float thick,out float occ){
+  float lr=clamp(c.ll*4./(c.A+.05),0.,1.4)/1.4;occ=0.;   // 唇の長さ: 長いほど下が影になる
   vec2 nE=vec2(-sin(c.a1),cos(c.a1));vec2 root=c.E+nE*2.*c.th0;
-  if(v<.28){reg=0.;float f=v/.28;float z0=c.zc-4.5*c.wb-1.5;float z=mix(z0,root.x,f);
+  if(v<.28){reg=0.;float f=v/.28;float z0=c.zc-3.*max(c.wb,2.4)-.5;/* 背中側はいつも同じだけ覆う(下げた海に穴を開けない) */float z=mix(z0,root.x,f);
     float y=c.yT*exp(-pow(min(z-c.zc,0.)/max(c.wb,.05),2.));y=mix(y,root.y,smoothstep(.8,1.,f));
     thick=2.+y;return vec2(z,y);}
   if(v<.52){float f=(v-.28)/.24;reg=1.+f*.49;vec3 q=lipC(c,f);vec2 n=vec2(-sin(q.z),cos(q.z));thick=2.*TH(c,f);return q.xy+n*thick;}
   if(v<.55){reg=2.49;float g=(v-.52)/.03;vec3 q=lipC(c,1.);vec2 n=vec2(-sin(q.z),cos(q.z));float r=TH(c,1.);
     float an=-3.14159*g;vec2 rn=vec2(cos(an)*n.x-sin(an)*n.y,sin(an)*n.x+cos(an)*n.y);thick=2.*r;return q.xy+n*r+rn*r;}
-  if(v<.75){float f=1.-(v-.55)/.2;reg=3.+f*.49;vec3 q=lipC(c,f);thick=2.*TH(c,f);return q.xy;}
-  if(v<.9){reg=4.;float f=1.-(v-.75)/.15;thick=1.5+c.A*f;return faceP(c,f);}
-  reg=5.;float g=(v-.9)/.1;float z=c.S.x+g*g*14.;
+  if(v<.75){float f=1.-(v-.55)/.2;reg=3.+f*.49;occ=lr*.85;vec3 q=lipC(c,f);thick=2.*TH(c,f);return q.xy;}
+  if(v<.9){reg=4.;float f=1.-(v-.75)/.15;occ=lr*smoothstep(.05,.75,f);thick=1.5+c.A*f;return faceP(c,f);}
+  reg=5.;float g=(v-.9)/.1;occ=lr*.6*(1.-smoothstep(.0,.25,g));float z=c.S.x+g*g*14.;
   thick=.6;return vec2(z,-.1*c.A*exp(-pow((z-c.S.x-.4*c.s)/(1.5*c.s),2.)));
 }
 // 北斎の波のような爪: 唇の先が指のように分かれ、その指がまた小さな指に、さらに小さな指に分かれる(3階層の自己相似)
@@ -249,26 +259,26 @@ float clawF(float x,float wi){
   }
   return s/n*2.6-.5;
 }
-vec3 wavePos(float x,float v,out float reg,out float thick,out float hgt){
+vec3 wavePos(float x,float v,out float reg,out float thick,out float hgt,out float occ){
   float wl=uW-x*KX,wi=floor(wl);vec4 P=wp(wi);
   P.y*=mix(.55,1.,smoothstep(11.,3.,x));   // 肩(カメラ側の端)は浅く崩れる: 閉じた袋のようにならない
   // 波は横にまっすぐな板ではない: 場所ごとに少し早く/遅く巻き、高さもゆるやかにうねる
   float tw=clamp(fract(wl)+.02*sin(x*.45+wi*1.7)+.012*sin(x*1.25-uT*.6),0.,.999);
   float hw=1.+.07*sin(x*.31+wi*2.1)+.035*sin(x*.83+uT*.45);
   Sec c=makeSec(tw,uH*P.x*hw*shoulder(x),P,0.);   // 爪はやめた(実写の海に)
-  vec2 zy=profile(c,v,reg,thick);
+  vec2 zy=profile(c,v,reg,thick,occ);
   float ww=(reg<.5||reg>4.5)?whitewater(vec2(x,zy.x)):0.;
   hgt=zy.y+ww;
-  return vec3(x,zy.y+swell(vec2(x,zy.x))+ww+.03,zy.x);
+  return vec3(x,zy.y+swell(vec2(x,zy.x))+ww+(uZOff<0.?.015:.03),zy.x);   // 手前の列を少し上に(重なる平らな所で手前が勝つ)
 }
 void main(){
   float u=pow(aUV.x,.78),x=mix(${X0.toFixed(1)},${X1.toFixed(1)},u);
-  float reg,th,hg,r2,t2,h2;
-  vec3 p=wavePos(x,aUV.y,reg,th,hg);
-  vec3 px=wavePos(x+.07,aUV.y,r2,t2,h2),pv=wavePos(x,aUV.y+.0022,r2,t2,h2);
+  float reg,th,hg,oc,r2,t2,h2,o2;
+  vec3 p=wavePos(x,aUV.y,reg,th,hg,oc);
+  vec3 px=wavePos(x+.07,aUV.y,r2,t2,h2,o2),pv=wavePos(x,aUV.y+.0022,r2,t2,h2,o2);
   vec3 n=cross(pv-p,px-p);
   vN=dot(n,n)>1e-12?normalize(n):vec3(0.,1.,0.);
-  vPos=p+vec3(0.,0.,uZOff);vReg=reg;vThick=th;vHgt=hg;
+  vPos=p+vec3(0.,0.,uZOff);vReg=reg;vThick=th;vHgt=hg;vOcc=oc;
   vLip=(reg>.5&&reg<3.5)?1.:0.;
   vAl=vLip>.5?1.:smoothstep(.03,.3,hg);   // 頂点ごとに決めてなめらかにつなぐ(三角形ごとのギザギザを出さない)
   if(reg>4.5)vAl*=1.-smoothstep(.7,1.,(p.z+4.)/16.);
@@ -279,11 +289,11 @@ void main(){
 var TF_FS=`#version 300 es
 precision highp float;out vec4 o;void main(){o=vec4(0.);}`;
 var REND_VS=`#version 300 es
-in vec3 aPos;in vec3 aN;in float aReg,aThick,aHgt,aAl,aLip;
+in vec3 aPos;in vec3 aN;in float aReg,aThick,aHgt,aAl,aLip,aOcc;
 uniform mat4 uVP;
-out vec3 vPos,vN;out float vReg,vThick,vHgt,vAl,vLip;
-void main(){vPos=aPos;vN=aN;vReg=aReg;vThick=aThick;vHgt=aHgt;vAl=aAl;vLip=aLip;gl_Position=uVP*vec4(aPos,1.);}`;
-var TF_VARS=['vPos','vN','vReg','vThick','vHgt','vAl','vLip'],REND_ATTR=['aPos','aN','aReg','aThick','aHgt','aAl','aLip'];
+out vec3 vPos,vN;out float vReg,vThick,vHgt,vAl,vLip,vOcc;
+void main(){vPos=aPos;vN=aN;vReg=aReg;vThick=aThick;vHgt=aHgt;vAl=aAl;vLip=aLip;vOcc=aOcc;gl_Position=uVP*vec4(aPos,1.);}`;
+var TF_VARS=['vPos','vN','vReg','vThick','vHgt','vAl','vLip','vOcc'],REND_ATTR=['aPos','aN','aReg','aThick','aHgt','aAl','aLip','aOcc'];
 // ---- 1枚目: 空と遠い海(画面いっぱい) ----
 var QUAD_VS=`#version 300 es
 in vec2 aP;out vec2 vUV;void main(){vUV=aP*.5+.5;gl_Position=vec4(aP,0.,1.);}`;
@@ -302,13 +312,13 @@ void main(){
     vec4 cl=uVP*vec4(pd,1.);dep=clamp(cl.z/cl.w*.5+.5,0.,.99999);
   }else c=sky(rd);
   gl_FragDepth=dep;
-  o=vec4(c,1.);
+  o=vec4(c*ENC,1.);
 }`;
 
 // ---- 2枚目: 波の本体の下絵(厚い水)。唇は描かない(ガラスの仕上げで透かして見る相手になる) ----
 var BODY_FS=`#version 300 es
 `+COMMON+`
-in vec3 vPos,vN;in float vReg,vThick,vHgt,vAl,vLip;out vec4 o;
+in vec3 vPos,vN;in float vReg,vThick,vHgt,vAl,vLip,vOcc;out vec4 o;
 void main(){
   if(vLip>.5)discard;
   vec3 rd=normalize(vPos-uCam),n=normalize(vN);if(dot(n,rd)>0.)n=-n;
@@ -319,17 +329,18 @@ void main(){
   float F=.03+.97*pow(1.-max(dot(n,-rd),0.),4.);
   vec3 body=mix(mix(clamp(uWat,0.,1.)*.32,deepCol(),.4)*(.8+.4*smoothstep(-.2,2.5,vHgt)),skyLite(reflect(rd,n)),F*.6);   // 厚い水の中
   float fm=foamAt(vPos-vec3(0.,0.,uZOff));
+  body*=1.-.45*vOcc;   // 巻いた唇の下は影
   body=mix(body,vec3(.96),fm*.9);
   body=mix(body,uHor,1.-exp(-dist*.016));
-  o=vec4(mix(sea,body,a),1.);
+  o=vec4(mix(sea,body,a)*ENC,1.);
 }`;
 
 // ---- 3枚目: ガラスの仕上げ(屈折・反射・プリズム・逆光の透け・泡・天井の光の網) ----
 var GLASS_FS=`#version 300 es
 `+COMMON+`
-in vec3 vPos,vN;in float vReg,vThick,vHgt,vAl,vLip;out vec4 o;
+in vec3 vPos,vN;in float vReg,vThick,vHgt,vAl,vLip,vOcc;out vec4 o;
 uniform sampler2D uBg;uniform mat4 uVP;uniform vec2 uRes;
-vec3 bgAt(vec3 q){vec4 c=uVP*vec4(q,1.);vec2 uv=clamp(c.xy/c.w*.5+.5,vec2(.001),vec2(.999));return texture(uBg,uv).rgb;}
+vec3 bgAt(vec3 q){vec4 c=uVP*vec4(q,1.);vec2 uv=clamp(c.xy/c.w*.5+.5,vec2(.001),vec2(.999));return texture(uBg,uv).rgb/ENC;}
 void main(){
   vec3 rd=normalize(vPos-uCam),ng=normalize(vN);
   bool back=dot(ng,rd)>0.;vec3 n=back?-ng:ng;
@@ -361,12 +372,13 @@ void main(){
   // 光が透ける水: 薄い所(唇・頂上)は日差しを通して青緑に明るく光る。逆光ほど強い
   float back2=pow(max(dot(rd,uSun),0.),2.),thinL=lip?exp(-thick*2.5):smoothstep(.5*uH,1.1*uH,vHgt)*.45;
   float sss=thinL*(.35+1.1*back2)*(.6+.4*max(dot(-ng,uSun),0.));
-  tr=mix(tr,scat*(1.+.45*back2),clamp(sss*1.15,0.,.9));
-  vec3 refl=sky(reflect(rd,n));
+  tr=mix(tr,scat*(1.+.9*back2),clamp(sss*1.15,0.,.9));   // 透けた光は明るく(逆光で1を超える)
+  tr*=1.-.45*vOcc;   // 巻いた唇の下は影
+  vec3 refl=sky(reflect(rd,n))*(1.-.3*vOcc);
   vec3 col=mix(tr,refl,F);
   // 日差しのきらめき
   vec3 hv=normalize(uSun-rd);
-  col+=vec3(1.,.97,.9)*(pow(max(dot(n,hv),0.),900.)*1.6+pow(max(dot(n,hv),0.),80.)*.05);
+  col+=vec3(1.,.97,.9)*(pow(max(dot(n,hv),0.),900.)*3.5+pow(max(dot(n,hv),0.),80.)*.1);
   // トンネルの天井(唇の裏)にゆれる光の網
   if(n0.y<-.15){
     float cc=caus(vPos.xz*1.1+vec2(vPos.y*.6,uT*.25));
@@ -386,7 +398,7 @@ void main(){
   fm=max(fm,streak*smoothstep(.5,.9,vHgt/(uH+.01)));
   if(fm>0.){   // 泡: 日の当たる側は白く、くぼみは水の色が透ける
     float lam=max(dot(ng,uSun),0.),cav=vnoise(vPos.xy*3.1+lpz+uT*.3)*.6+vnoise(vPos.xz*9.+uT*.5)*.4;
-    vec3 fc=vec3(.98)*(.72+.28*lam+.06*ng.y);
+    vec3 fc=vec3(1.)*(.76+.5*lam+.06*ng.y);
     fc=mix(fc,mix(fc,scat,.4),smoothstep(.55,.2,cav));
     col=mix(col,fc,fm*.95);
     // 空が暗いほど、泡のふちが青緑にほのかに光る(海ほたるのように)
@@ -394,7 +406,7 @@ void main(){
     col+=scat*smoothstep(.15,.45,fm)*(1.-smoothstep(.45,.9,fm))*(.25+.75*dark)*.35*(.6+.4*sin(uT*1.3+vPos.x*.7));
   }
   col=mix(col,uHor,1.-exp(-dist*.016));
-  o=vec4(col,a);
+  o=vec4(col*ENC,a);
 }`;
 
 // ---- しぶき: 唇の膜がちぎれた筋が、粒にくずれる(1つの筋=3粒が離れていく) ----
@@ -422,7 +434,7 @@ void main(){
   float r=(.016+.024*hs.y)*(1.-.25*j)*(1.-smoothstep(1.7,2.6,ts));
   vec4 cl=uVP*vec4(c,1.);
   gl_Position=cl;gl_PointSize=clamp(r*2.*uPx/cl.w,1.,40.);
-  vA=(1.-smoothstep(2.,2.6,ts))*clamp(r*2.*uPx/cl.w,0.,1.);
+  vA=(1.-smoothstep(2.,2.6,ts))*clamp(r*2.*uPx/cl.w,0.,1.)*smoothstep(.8,2.5,cl.w);
   vec3 rd=normalize(c-uCam);
   vHue=hs.z+dot(rd,uSun)*1.5+j*.2;
   vC=mix(uHor,vec3(1.),.6);
@@ -434,7 +446,7 @@ void main(){
   vec2 q=gl_PointCoord*2.-1.;float r=dot(q,q);if(r>1.)discard;
   // 水しぶきの粒: 白く光を散らし、片側に小さなきらめき
   vec3 c=vec3(.97)*(.85+.15*(1.-r))+pow(max(1.-length(q-vec2(-.3,.35))*2.5,0.),3.)*.5;
-  o=vec4(c,vA*.85*(1.-smoothstep(.55,1.,r)));
+  o=vec4(c*1.15*.5,vA*.85*(1.-smoothstep(.55,1.,r)));
 }`;
 // ---- もや: 着水点から水煙が噴き上がり、流れて消える ----
 var MIST_VS=`#version 300 es
@@ -457,7 +469,7 @@ void main(){
     float r=(.22+.25*hs.x)*sc*(1.+ts*.7);
     vec4 cl=uVP*vec4(c,1.);
     gl_Position=cl;gl_PointSize=clamp(r*2.*uPx/cl.w,1.,400.);
-    vA=.5*smoothstep(0.,.15,ts)*exp(-ts*.85);   // 着水で噴き上がる水煙
+    vA=.34*smoothstep(0.,.15,ts)*exp(-ts*.85)*smoothstep(2.5,7.,cl.w);   // 着水で噴き上がる水煙(カメラのすぐ前では消す)
     return;
   }
   float up=smoothstep(0.,1.4,since);
@@ -465,12 +477,12 @@ void main(){
   float r=(.5+.6*hs.y)*Hh/2.6*(1.+.4*since);
   vec4 cl=uVP*vec4(c,1.);
   gl_Position=cl;gl_PointSize=clamp(r*2.*uPx/cl.w,1.,512.);
-  vA=exp(-since*.45)*smoothstep(0.,.4,since)*.2;
+  vA=exp(-since*.45)*smoothstep(0.,.4,since)*.2*smoothstep(2.5,7.,cl.w);
 }`;
 var MIST_FS=`#version 300 es
 precision highp float;
 in float vA;out vec4 o;uniform vec3 uHor;
-void main(){vec2 q=gl_PointCoord*2.-1.;float r=dot(q,q);if(r>1.)discard;o=vec4(mix(vec3(1.),uHor,.3),vA*pow(1.-r,2.));}`;
+void main(){vec2 q=gl_PointCoord*2.-1.;float r=dot(q,q);if(r>1.)discard;o=vec4(mix(vec3(1.05),uHor,.3)*.5,vA*pow(1.-r,2.));}`;
 // ---- 光の粒: 波のまわりをゆっくり漂い、またたく小さな光(幻想的に) ----
 var MOTE_VS=`#version 300 es
 `+COMMON+`
@@ -492,14 +504,83 @@ void main(){
 var MOTE_FS=`#version 300 es
 precision highp float;
 in float vA;in vec3 vC;out vec4 o;
-void main(){vec2 q=gl_PointCoord*2.-1.;float r=dot(q,q);if(r>1.)discard;float g=exp(-r*5.)+.25*exp(-r*1.5);o=vec4(vC*g*vA,1.);}`;
+void main(){vec2 q=gl_PointCoord*2.-1.;float r=dot(q,q);if(r>1.)discard;float g=exp(-r*5.)+.25*exp(-r*1.5);o=vec4(vC*g*vA*.6,1.);}`;
+// ---- 起伏のある海: カメラを中心に、近くほど細かい網(遠くは画面いっぱいの平らな海につながる) ----
+var SEA_VS=`#version 300 es
+`+COMMON+`
+in vec2 aUV;uniform mat4 uVP;out vec3 vPos;
+void main(){
+  float an=aUV.x*6.28318,r=.5*exp(aUV.y*log(260.));
+  vec2 q=uCam.xz+r*vec2(cos(an),sin(an));
+  float y=swell(q)*smoothstep(140.,40.,r)+whitewater(q);
+  // 波の網が覆う所は下に沈めておく(網の下から海が突き出さないように)
+  y-=2.5*smoothstep(${(X0+1).toFixed(1)},${(X0+3).toFixed(1)},q.x)*smoothstep(${(X1-1).toFixed(1)},${(X1-3).toFixed(1)},q.x)*smoothstep(-19.,-17.,q.y)*smoothstep(7.,5.,q.y);
+  vPos=vec3(q.x,y,q.y);gl_Position=uVP*vec4(vPos,1.);
+}`;
+var SEA_FS=`#version 300 es
+`+COMMON+`
+in vec3 vPos;out vec4 o;
+void main(){vec3 rd=normalize(vPos-uCam);float d=length(vPos-uCam);o=vec4(seaShade(vPos,rd,d)*ENC,1.);}`;
+// ---- 泡の粒: 崩れた白い壁を、たくさんの小さな泡のかたまりで立体的に ----
+var FOAM_VS=`#version 300 es
+`+COMMON+`
+in float aId;uniform mat4 uVP;uniform float uPx;out float vA;
+void main(){
+  float cell=floor(aId/26.),k=mod(aId,26.);
+  float cx=(cell+.5)*.3+${X0.toFixed(1)};
+  float wl=uW-cx*KX,since=fract(wl-.86)*uPer,il=floor(wl-.86);vec4 P=wp(il);
+  float Hh=uH*P.x*shoulder(cx);
+  vA=0.;gl_PointSize=0.;gl_Position=vec4(2.,2.,2.,1.);
+  if(since>9.||Hh<.3||P.y<1.9)return;
+  vec3 h=hash3(cell*2.3+k*5.1+il*3.7);
+  vec2 tip=vec2(ZC86,0.)+tipRel(il)*Hh;
+  float cz=tip.x-.2+1.05*since-.035*since*since,w=.6+.2*since;
+  vec2 q=vec2(cx+(h.x-.5)*.3,cz+(h.y-.5)*2.4*w+(h.z-.5)*.5);
+  float ww=whitewater(q);
+  if(ww<.03)return;
+  vec3 c=vec3(q.x,swell(q)+ww*(.5+.55*h.z)+.04,q.y+uZOff);
+  float r=(.09+.13*h.x)*(.6+.7*sqrt(ww/(.45*Hh+.01)))*(1.+since*.05);
+  vec4 cl=uVP*vec4(c,1.);
+  gl_Position=cl;gl_PointSize=clamp(r*2.*uPx/cl.w,1.,160.);
+  vA=smoothstep(.03,.15,ww)*min(1.,exp(-(since-3.)*.3))*.9*smoothstep(1.,3.,cl.w);
+}`;
+var FOAM_FS=`#version 300 es
+precision highp float;
+in float vA;out vec4 o;
+void main(){
+  vec2 q=gl_PointCoord*2.-1.;q.y=-q.y;float r=dot(q,q);if(r>1.)discard;
+  vec3 n=vec3(q,sqrt(1.-r));
+  float lam=clamp(dot(n,normalize(vec3(-.35,.65,.55))),0.,1.);
+  vec3 c=vec3(1.)*(.82+.36*lam);c=mix(c*vec3(.86,.93,1.),c,lam);   // 泡のかたまりはやわらかく(玉に見せない)
+  o=vec4(c*.5,vA*.8*pow(1.-r,1.6));
+}`;
+// ---- 光のにじみ: まぶしい所(明るさ1を超える所)だけを取り出し、小さくしてやわらかく広げる ----
+var BRIGHT_FS=`#version 300 es
+precision highp float;
+in vec2 vUV;out vec4 o;uniform sampler2D uTex;uniform vec2 uPx;
+void main(){
+  vec3 c=vec3(0.);
+  for(int i=0;i<4;i++){vec2 d=vec2(float(i&1),float(i>>1))-.5;c+=max(texture(uTex,vUV+d*uPx*2.).rgb*2.-1.,0.);}
+  o=vec4(c*.25*.5,1.);
+}`;
+var BLUR_FS=`#version 300 es
+precision highp float;
+in vec2 vUV;out vec4 o;uniform sampler2D uTex;uniform vec2 uDir;
+void main(){
+  float w[5]=float[](.227,.194,.121,.054,.016);
+  vec3 c=texture(uTex,vUV).rgb*w[0];
+  for(int i=1;i<5;i++){c+=texture(uTex,vUV+uDir*float(i)).rgb*w[i];c+=texture(uTex,vUV-uDir*float(i)).rgb*w[i];}
+  o=vec4(c,1.);
+}`;
 // ---- 仕上げ: 縁のギザギザを消す(FXAA)+切り替えの白い溶け ----
 var FINAL_FS=`#version 300 es
 precision highp float;
-in vec2 vUV;out vec4 o;uniform sampler2D uTex;uniform vec2 uRes;uniform float uFade,uT;uniform vec3 uHor;
+in vec2 vUV;out vec4 o;uniform sampler2D uTex,uBloom;uniform vec2 uRes;uniform float uFade,uT,uMode;uniform vec3 uHor;
+float tm(float x){return x<.8?x:.8+.2*(1.-exp(-(x-.8)*5.));}   // まぶしい所だけやわらかく丸める(写真の白とび)
 float lu(vec3 c){return dot(c,vec3(.299,.587,.114));}
 float hash12(vec2 p){vec3 p3=fract(vec3(p.xyx)*.1031);p3+=dot(p3,p3.yzx+33.33);return fract((p3.x+p3.y)*p3.z);}
 void main(){
+  if(uMode<.5){o=texture(uTex,vUV);return;}   // 写すだけ
   vec2 px=1./uRes;
   vec3 cM=texture(uTex,vUV).rgb;
   vec3 cNW=texture(uTex,vUV+vec2(-1.,-1.)*px).rgb,cNE=texture(uTex,vUV+vec2(1.,-1.)*px).rgb,cSW=texture(uTex,vUV+vec2(-1.,1.)*px).rgb,cSE=texture(uTex,vUV+vec2(1.,1.)*px).rgb;
@@ -512,6 +593,8 @@ void main(){
   vec3 b=a*.5+.25*(texture(uTex,vUV-dir*.5).rgb+texture(uTex,vUV+dir*.5).rgb);
   float lb=lu(b);
   vec3 c=(lb<mn||lb>mx)?a:b;
+  c=c*2.+texture(uBloom,vUV).rgb*2.*.5;   // 元の明るさに戻し、光のにじみを足す
+  c=vec3(tm(c.r),tm(c.g),tm(c.b));
   c=mix(c,uHor*1.01,uFade);
   c+=(hash12(gl_FragCoord.xy+fract(uT)*91.)-.5)/255.;
   o=vec4(c,1.);
@@ -528,7 +611,7 @@ function mk(vs,fs,attrs,tf){
 }
 var progs={
   sky:mk(QUAD_VS,SKY_FS,['aP']),tf:mk(WAVE_VS,TF_FS,['aUV'],TF_VARS),body:mk(REND_VS,BODY_FS,REND_ATTR),glass:mk(REND_VS,GLASS_FS,REND_ATTR),
-  spray:mk(SPRAY_VS,SPRAY_FS,['aId']),mist:mk(MIST_VS,MIST_FS,['aId']),mote:mk(MOTE_VS,MOTE_FS,['aId']),fin:mk(QUAD_VS,FINAL_FS,['aP'])
+  spray:mk(SPRAY_VS,SPRAY_FS,['aId']),mist:mk(MIST_VS,MIST_FS,['aId']),mote:mk(MOTE_VS,MOTE_FS,['aId']),sea:mk(SEA_VS,SEA_FS,['aUV']),foam:mk(FOAM_VS,FOAM_FS,['aId']),bright:mk(QUAD_VS,BRIGHT_FS,['aP']),blur:mk(QUAD_VS,BLUR_FS,['aP']),fin:mk(QUAD_VS,FINAL_FS,['aP'])
 };
 var U={};
 function ready(p){return !ext||gl.getProgramParameter(p,ext.COMPLETION_STATUS_KHR);}
@@ -555,14 +638,14 @@ function waveSet(GU,GV,hs,zoff,woff){
   S.vaoTF=gl.createVertexArray();gl.bindVertexArray(S.vaoTF);
   var bw=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,bw);gl.bufferData(gl.ARRAY_BUFFER,uv,gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
-  S.tfBuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,S.tfBuf);gl.bufferData(gl.ARRAY_BUFFER,S.N*11*4,gl.DYNAMIC_COPY);
+  S.tfBuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,S.tfBuf);gl.bufferData(gl.ARRAY_BUFFER,S.N*12*4,gl.DYNAMIC_COPY);
   var idx=new Uint32Array((GU-1)*(GV-1)*6);k=0;
   for(j=0;j<GV-1;j++)for(i=0;i<GU-1;i++){var a=j*GU+i,b=a+1,c=a+GU,d=c+1;idx[k++]=a;idx[k++]=c;idx[k++]=b;idx[k++]=b;idx[k++]=c;idx[k++]=d;}
   S.nIdx=idx.length;
   S.vaoR=gl.createVertexArray();gl.bindVertexArray(S.vaoR);
   gl.bindBuffer(gl.ARRAY_BUFFER,S.tfBuf);
-  var sz=[3,3,1,1,1,1,1],off=0;
-  for(i=0;i<7;i++){gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,sz[i],gl.FLOAT,false,44,off*4);off+=sz[i];}
+  var sz=[3,3,1,1,1,1,1,1],off=0;
+  for(i=0;i<8;i++){gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,sz[i],gl.FLOAT,false,48,off*4);off+=sz[i];}
   var bi=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,bi);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,idx,gl.STATIC_DRAW);
   gl.bindVertexArray(null);gl.bindBuffer(gl.ARRAY_BUFFER,null);
   return S;
@@ -573,11 +656,21 @@ function idVao(n){var v=gl.createVertexArray();gl.bindVertexArray(v);var a=new F
   var b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,a,gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,1,gl.FLOAT,false,0,0);return v;}
 var NMO=560,vaoS=idVao(NSP),vaoM=idVao(NMI),vaoMo=idVao(NMO);
+var NFO=Math.ceil((X1-X0)/.3)*26,vaoFo=idVao(NFO);
+var SEA=(function(){var GU=300,GV=170,uv=new Float32Array(GU*GV*2),k=0,i,j;
+  for(j=0;j<GV;j++)for(i=0;i<GU;i++){uv[k++]=i/(GU-1);uv[k++]=j/(GV-1);}
+  var v=gl.createVertexArray();gl.bindVertexArray(v);
+  var b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,uv,gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+  var idx=new Uint32Array((GU-1)*(GV-1)*6);k=0;
+  for(j=0;j<GV-1;j++)for(i=0;i<GU-1;i++){var a=j*GU+i,bb=a+1,c=a+GU,d=c+1;idx[k++]=a;idx[k++]=c;idx[k++]=bb;idx[k++]=bb;idx[k++]=c;idx[k++]=d;}
+  var bi=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,bi);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,idx,gl.STATIC_DRAW);
+  gl.bindVertexArray(null);return {vao:v,n:idx.length};})();
 gl.bindVertexArray(null);
 gl.bindBuffer(gl.ARRAY_BUFFER,null);
 
 // ---- 描く先(背景の絵・仕上げ前の絵、深さは共通) ----
-var texBg,texF,fbBg,fbF,depthRB,RW=0,RH=0;
+var texBg,texF,fbBg,fbF,depthRB,RW=0,RH=0,texB1,texB2,fbB1,fbB2,BW=1,BH=1;
 function makeTex(w,h){var t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);return t;}
@@ -586,6 +679,10 @@ function targets(w,h){
   [texBg,texF].forEach(function(t){if(t)gl.deleteTexture(t);});if(depthRB)gl.deleteRenderbuffer(depthRB);
   [fbBg,fbF].forEach(function(f){if(f)gl.deleteFramebuffer(f);});
   texBg=makeTex(w,h);texF=makeTex(w,h);
+  if(texB1){gl.deleteTexture(texB1);gl.deleteTexture(texB2);gl.deleteFramebuffer(fbB1);gl.deleteFramebuffer(fbB2);}
+  BW=Math.max(1,w>>2);BH=Math.max(1,h>>2);texB1=makeTex(BW,BH);texB2=makeTex(BW,BH);
+  fbB1=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,fbB1);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,texB1,0);
+  fbB2=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,fbB2);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,texB2,0);
   depthRB=gl.createRenderbuffer();gl.bindRenderbuffer(gl.RENDERBUFFER,depthRB);gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT24,w,h);
   fbBg=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,fbBg);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,texBg,0);gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,depthRB);
   fbF=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,fbF);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,texF,0);gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,depthRB);
@@ -754,13 +851,14 @@ function frame(now){
   var u=U.sky;gl.useProgram(progs.sky);setCommon(u,T,w,cam);
   gl.uniform2f(u.uRes,RW,RH);gl.uniform3fv(u.uFw,fw);gl.uniform3fv(u.uRt,rt);gl.uniform3fv(u.uUp,up);gl.uniform1f(u.uFov,fov);gl.uniformMatrix4fv(u.uVP,false,VP);
   gl.depthFunc(gl.ALWAYS);gl.bindVertexArray(vaoQ);gl.drawArrays(gl.TRIANGLES,0,3);gl.depthFunc(gl.LEQUAL);
+  u=U.sea;gl.useProgram(progs.sea);setCommon(u,T,w,cam);gl.uniformMatrix4fv(u.uVP,false,VP);gl.bindVertexArray(SEA.vao);gl.drawElements(gl.TRIANGLES,SEA.n,gl.UNSIGNED_INT,0);
   u=U.body;gl.useProgram(progs.body);gl.uniformMatrix4fv(u.uVP,false,VP);gl.disable(gl.CULL_FACE);
   SETS.forEach(function(S){curSet=S;setCommon(u,T,w,cam);gl.bindVertexArray(S.vaoR);gl.drawElements(gl.TRIANGLES,S.nIdx,gl.UNSIGNED_INT,0);});curSet=null;
   // 2) 仕上げ前: 背景を写し、その上にガラスの波・しぶき・もや
   gl.bindFramebuffer(gl.FRAMEBUFFER,fbF);
   gl.disable(gl.DEPTH_TEST);gl.depthMask(false);
   u=U.fin;gl.useProgram(progs.fin);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,texBg);gl.uniform1i(u.uTex,0);
-  gl.uniform2f(u.uRes,1e6,1e6);gl.uniform1f(u.uFade,0);gl.uniform1f(u.uT,0);gl.uniform3fv(u.uHor,pal.hor);   // 写すだけ(縁の処理は効かない大きさ)
+  gl.uniform1f(u.uMode,0);   // 写すだけ
   gl.bindVertexArray(vaoQ);gl.drawArrays(gl.TRIANGLES,0,3);
   gl.enable(gl.DEPTH_TEST);gl.depthMask(true);gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(-1,-2);
   gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
@@ -768,6 +866,8 @@ function frame(now){
   gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,texBg);gl.uniform1i(u.uBg,0);
   SETS.forEach(function(S){curSet=S;setCommon(u,T,w,cam);gl.bindVertexArray(S.vaoR);gl.drawElements(gl.TRIANGLES,S.nIdx,gl.UNSIGNED_INT,0);});curSet=null;
   gl.disable(gl.POLYGON_OFFSET_FILL);gl.depthMask(false);
+  u=U.foam;gl.useProgram(progs.foam);gl.uniformMatrix4fv(u.uVP,false,VP);gl.uniform1f(u.uPx,pxs);gl.bindVertexArray(vaoFo);
+  SETS.forEach(function(S){curSet=S;setCommon(u,T,w,cam);gl.drawArrays(gl.POINTS,0,NFO);});curSet=null;
   u=U.spray;gl.useProgram(progs.spray);gl.uniformMatrix4fv(u.uVP,false,VP);gl.uniform1f(u.uPx,pxs);gl.bindVertexArray(vaoS);
   SETS.forEach(function(S){curSet=S;setCommon(u,T,w,cam);gl.drawArrays(gl.POINTS,0,NSP);});
   u=U.mist;gl.useProgram(progs.mist);gl.uniformMatrix4fv(u.uVP,false,VP);gl.uniform1f(u.uPx,pxs);gl.bindVertexArray(vaoM);
@@ -777,9 +877,16 @@ function frame(now){
   gl.bindVertexArray(vaoMo);gl.drawArrays(gl.POINTS,0,NMO);
   gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
   // 3) 画面へ: 縁のギザギザを消す
+  gl.disable(gl.DEPTH_TEST);gl.disable(gl.BLEND);gl.bindVertexArray(vaoQ);
+  // 光のにじみ: まぶしい所を取り出して小さく → 横 → 縦にやわらかく広げる
+  gl.bindFramebuffer(gl.FRAMEBUFFER,fbB1);gl.viewport(0,0,BW,BH);
+  u=U.bright;gl.useProgram(progs.bright);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,texF);gl.uniform1i(u.uTex,0);gl.uniform2f(u.uPx,1/RW,1/RH);gl.drawArrays(gl.TRIANGLES,0,3);
+  u=U.blur;gl.useProgram(progs.blur);gl.uniform1i(u.uTex,0);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,fbB2);gl.bindTexture(gl.TEXTURE_2D,texB1);gl.uniform2f(u.uDir,1.5/BW,0);gl.drawArrays(gl.TRIANGLES,0,3);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,fbB1);gl.bindTexture(gl.TEXTURE_2D,texB2);gl.uniform2f(u.uDir,0,1.5/BH);gl.drawArrays(gl.TRIANGLES,0,3);
   gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,cv.width,cv.height);
-  gl.disable(gl.DEPTH_TEST);gl.disable(gl.BLEND);
-  u=U.fin;gl.useProgram(progs.fin);gl.bindTexture(gl.TEXTURE_2D,texF);gl.uniform1i(u.uTex,0);
+  u=U.fin;gl.useProgram(progs.fin);gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,texB1);gl.uniform1i(u.uBloom,1);
+  gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,texF);gl.uniform1i(u.uTex,0);gl.uniform1f(u.uMode,1);
   gl.uniform2f(u.uRes,RW,RH);gl.uniform1f(u.uFade,fade);gl.uniform1f(u.uT,T);gl.uniform3fv(u.uHor,pal.hor);
   gl.bindVertexArray(vaoQ);gl.drawArrays(gl.TRIANGLES,0,3);
   var d=new Date();timeEl.textContent=('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2);
