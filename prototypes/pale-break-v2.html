@@ -124,7 +124,7 @@ float caus(vec2 q){
 }
 // 泡(細かい泡で白く濁った水)
 float foamAt(vec3 p){
-  if(p.x>18.)return 0.;
+  if(p.x>24.)return 0.;
   float wl=uW-p.x*KX;
   float since=fract(wl-.86)*uPer,il=floor(wl-.86);vec4 P=wp(il);
   float Hh=uH*P.x*shoulder(p.x),m=0.,sw=swell(p.xz);
@@ -134,6 +134,9 @@ float foamAt(vec3 p){
     m=exp(-pow((p.z-cz)/wd,2.))*exp(-since*.2)*smoothstep(.85,.15,p.y-sw-whitewater(p.xz));
     m=smoothstep(.32,.8,m*(.55+.9*fbm(vec2(p.x*1.7+il*3.1,p.z*2.4-since*.4))))*smoothstep(0.,.25,since);
     m=max(m,smoothstep(.02,.15,whitewater(p.xz))*exp(-since*.12)*(.75+.25*vnoise(p.xz*6.)));
+    // 時間がたつと泡はレースのような網目にほどけていく(一枚の白い板にしない)
+    float lace=vnoise(p.xz*vec2(2.2,3.1)+vec2(il*1.3,-since*.15))+.5*vnoise(p.xz*7.+il);
+    m*=mix(1.,smoothstep(.55,.95,lace+.9-since*.22),smoothstep(1.2,3.5,since));
   }
   float tl=fract(wl);vec4 Pq=wp(floor(wl));
   float Hq=uH*Pq.x*shoulder(p.x);
@@ -171,7 +174,7 @@ vec3 seaShade(vec3 p,vec3 rd,float dist){
   c+=vec3(1.,.98,.94)*pow(max(dot(n,hv),0.),1400.)*.9*exp(-dist*.02);
   c+=prismBand(p)*exp(-dist*.03);
   float fm=foamAt(p);
-  c=mix(c,mix(vec3(1.),uHor,.15)*(.88+.12*vnoise(p.xz*9.)),fm*.92);
+  c=mix(c,mix(vec3(1.),uHor,.06)*(.9+.1*vnoise(p.xz*9.)),fm*.92);
   return mix(c,uHor,1.-exp(-dist*.016));
 }
 `;
@@ -187,7 +190,8 @@ Sec makeSec(float t,float Hh,vec4 P){
   Sec c;c.s=max(Hh,1e-3)/2.6;float kc=smoothstep(.86,1.,t);
   c.zc=mix(-3.5,2.,t)+2.2*c.s*kc*kc;
   c.A=Hh*smoothstep(0.,.62,t)*pow(1.-kc,1.4);
-  float A=c.A,steep=smoothstep(.22,.72,t),thr=smoothstep(.58,.86,t),deep=clamp((P.y-1.1)/1.8,0.,1.);
+  float A=c.A,steep=smoothstep(.3,.76,t),thr=smoothstep(.68,.86,t),   // 切り立ってから唇が飛び出すまでは速く(約3.5秒)
+  deep=clamp((P.y-1.1)/1.8,0.,1.);
   c.a0=mix(2.62,2.4,steep);c.a1=mix(2.45,mix(1.2,.6,deep)*mix(1.,1.12,1.-P.w),steep)+.9*kc;
   float y0=-.1*A;c.yT=.9*A;
   c.fb=mix(c.a0,c.a1,.2);c.fc=mix(c.a0,c.a1,.5);
@@ -295,7 +299,7 @@ void main(){
   float F=.03+.97*pow(1.-max(dot(n,-rd),0.),4.);
   vec3 body=mix(deepCol()*(.75+.35*smoothstep(-.2,2.5,vHgt)),skyLite(reflect(rd,n)),F*.6);
   float fm=foamAt(vPos);
-  body=mix(body,mix(vec3(1.),uHor,.15),fm*.9);
+  body=mix(body,mix(vec3(1.),uHor,.06),fm*.9);
   body=mix(body,uHor,1.-exp(-dist*.016));
   o=vec4(mix(sea,body,a),1.);
 }`;
@@ -361,7 +365,7 @@ void main(){
   }
   // 泡
   float fm=foamAt(vPos);
-  if(fm>0.)col=mix(col,mix(vec3(1.),uHor,.15)*(.88+.12*max(dot(ng,uSun),0.))*(.9+.1*vnoise(vPos.xy*11.)),fm*.94);
+  if(fm>0.)col=mix(col,mix(vec3(1.),uHor,.06)*(.9+.1*max(dot(ng,uSun),0.))*(.9+.1*vnoise(vPos.xy*11.)),fm*.94);
   col=mix(col,uHor,1.-exp(-dist*.016));
   o=vec4(col,a);
 }`;
@@ -413,7 +417,7 @@ var MIST_VS=`#version 300 es
 in float aId;uniform mat4 uVP;uniform float uPx;
 out float vA;
 void main(){
-  float cell=floor(aId/3.),k=mod(aId,3.);
+  float cell=floor(aId/9.),k=mod(aId,9.);
   float cx=(cell+.5)*.7+${X0.toFixed(1)};
   float wl=uW-cx*KX,since=fract(wl-.86)*uPer,il=floor(wl-.86);vec4 P=wp(il);
   float Hh=uH*P.x*shoulder(cx);
@@ -421,6 +425,16 @@ void main(){
   if(Hh<.5||since>6.||P.y<1.9)return;
   vec3 hs=hash3(cell*3.1+k*11.7+il*5.3);
   vec2 tip=vec2(ZC86,0.)+tipRel(il)*Hh;
+  if(k>2.5){   // 着水で噴き上がる白い水煙の塊(打ち上がって、ふくらみながら落ちる)
+    float ts=since-hs.z*.35;if(ts<0.||ts>3.2)return;
+    float sc=Hh/2.6,vy=(2.6+2.4*hs.y)*sc*1.25,vz=(.6+1.6*hs.x)*sc+.3;
+    vec3 c=vec3(cx+(hs.x-.5)*.8,max(vy*ts-2.2*ts*ts,.05)+.1,tip.x-.2+vz*ts);
+    float r=(.22+.25*hs.x)*sc*(1.+ts*.7);
+    vec4 cl=uVP*vec4(c,1.);
+    gl_Position=cl;gl_PointSize=clamp(r*2.*uPx/cl.w,1.,400.);
+    vA=.55*smoothstep(0.,.15,ts)*exp(-ts*.85);
+    return;
+  }
   float up=smoothstep(0.,1.4,since);
   vec3 c=vec3(cx+(hs.x-.5)*.7,(.15+.55*up*exp(-since*.25)+.4*hs.y)*Hh*.8,tip.x+.25*since+(hs.z-.5)*1.2);
   float r=(.5+.6*hs.y)*Hh/2.6*(1.+.4*since);
@@ -494,7 +508,7 @@ gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
 var idx=new Uint32Array((GU-1)*(GV-1)*6);k=0;
 for(j=0;j<GV-1;j++)for(i=0;i<GU-1;i++){var a=j*GU+i,b=a+1,c=a+GU,d=c+1;idx[k++]=a;idx[k++]=c;idx[k++]=b;idx[k++]=b;idx[k++]=c;idx[k++]=d;}
 var bi=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,bi);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,idx,gl.STATIC_DRAW);
-var NSP=Math.ceil((X1-X0)/.3)*15,NMI=Math.ceil((X1-X0)/.7)*3;
+var NSP=Math.ceil((X1-X0)/.3)*15,NMI=Math.ceil((X1-X0)/.7)*9;
 function idVao(n){var v=gl.createVertexArray();gl.bindVertexArray(v);var a=new Float32Array(n);for(var q=0;q<n;q++)a[q]=q;
   var b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,a,gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,1,gl.FLOAT,false,0,0);return v;}
@@ -563,7 +577,7 @@ function arcDJ(a,b){var d=b-a;return Math.abs(d)<1e-3?[Math.cos(a),Math.sin(a)]:
 // 断面(シェーダーの makeSec と同じ計算)を点の列にする
 function secPts(t,P,Hh){
   var kc=smooth(.86,1,t),A=Hh*smooth(0,.62,t)*Math.pow(1-kc,1.4),zc=mixf(-3.5,2,t)+2.2*Hh/2.6*kc*kc;
-  var steep=smooth(.22,.72,t),thr=smooth(.58,.86,t),deep=Math.min(Math.max((P[1]-1.1)/1.8,0),1);
+  var steep=smooth(.3,.76,t),thr=smooth(.68,.86,t),deep=Math.min(Math.max((P[1]-1.1)/1.8,0),1);
   var a0=mixf(2.62,2.4,steep),a1=mixf(2.45,mixf(1.2,.6,deep)*mixf(1,1.12,1-P[3]),steep)+.9*kc;
   var y0=-.1*A,yT=.9*A,ang=[a0,mixf(a0,a1,.2),mixf(a0,a1,.5),a1],i,my=0,mx=0,d;
   for(i=0;i<3;i++){d=arcDJ(ang[i],ang[i+1]);mx+=d[0];my+=d[1];}
@@ -616,9 +630,8 @@ function adapt(dt){   // 解像度の自動調整(めったに変えない: 切�
   if(cool>0){cool--;return;}
   acc+=dt;cnt++;if(cnt<30)return;
   var a=acc/cnt;acc=0;cnt=0;
-  if(a>.024&&SCALE>.55){SCALE=Math.max(.55,SCALE*.88);resize();cool=90;good=0;}
-  else if(a<.0175){if(++good>6&&SCALE<1){SCALE=Math.min(1,SCALE*1.08);resize();cool=120;good=0;}}
-  else good=0;
+  // 下げるだけ(上げ下げをくり返すと、そのたびに引っかかる)。重い場面の平均で判断
+  if(a>.021&&SCALE>.55){SCALE=Math.max(.55,SCALE*.85);resize();cool=150;}
 }
 function setCommon(u,T,w,cam){
   gl.uniform1f(u.uT,T);gl.uniform1f(u.uW,w);gl.uniform1f(u.uH,H);gl.uniform1f(u.uPer,PERIOD);
@@ -628,7 +641,7 @@ function setCommon(u,T,w,cam){
   gl.uniform3fv(u.uCam,cam);
   gl.uniform2fv(u.uTip,tipArr);gl.uniform1f(u.uTipBase,tipBase);
 }
-var tipArr=new Float32Array(6),tipBase=0;
+var tipArr=new Float32Array(6),tipBase=0,tipOk=false;
 var warm=0,started=false;
 function frame(now){
   requestAnimationFrame(frame);
@@ -636,7 +649,8 @@ function frame(now){
   if(started)adapt(dt);
   var T=(now-t0)/1000*(FAST?2:1);
   var w=waveW();
-  tipBase=Math.floor(w)-1;for(var q=0;q<3;q++){var tr=tipRelJS(wpJS(tipBase+q));tipArr[q*2]=tr[0];tipArr[q*2+1]=tr[1];}
+  var tb=Math.floor(w)-1;   // 唇の先の位置は波の番号が変わったときだけ計算(毎コマの無駄な計算とゴミを減らす)
+  if(tb!==tipBase||!tipOk){tipBase=tb;tipOk=true;for(var q=0;q<3;q++){var tr=tipRelJS(wpJS(tipBase+q));tipArr[q*2]=tr[0];tipArr[q*2+1]=tr[1];}}
   // 空気の色は90秒ごと、水の色は70秒ごと(✦で1つ先へ)
   var kk=1-Math.exp(-dt*2);
   var ds=Date.now()/1000*(FAST?6:1),k=ds/90,ki=Math.floor(k),kf=smooth(1-30/90,1,k-ki);
