@@ -1,3 +1,4 @@
+- 2026-12-17 ムーちゃん: screensaver.html のローテーションに新しい作品7作(RAINBOW RIVER/GLASS RELAY/LUMEN/BEAD CURTAIN/RAIN TURNS/INK RINGS/SAIUN)を追加し、5作から12作にした(おっちゃん「新しい作品も混ぜてローテーションを増やして」。タブレットでARTを飾る用途)。追加作は音声コード無しを確認済み(CAMPFIREは音が自動ONになるため従来どおり対象外)。確認: 抽出スクリプトの node --check OK。(screensaver.html, CHANGELOG.md)
 - 2026-12-17 クロちゃん: 試作PALE BREAK v2の唇の透けた光が蛍光色のように強すぎたので少し抑えた(prototypes/pale-break-v2.html)
 - 2026-12-17 クロちゃん: 試作PALE BREAK v2の巻いた天井に出ていた黒いぎざぎざの線を消した(おっちゃん「作品は継続してくれ」)。唇と前の面の境目で厚さの値が飛び、三角形ごとの線になっていたので、前の面の厚さを頂上へ向かって唇の根元の厚さへなめらかにつなぎ、薄さで唇らしさを決めるように。背中から唇の根元へのつなぎもなめらかにし、唇の根元は下絵にも描いてすき間を作らない(prototypes/pale-break-v2.html)
 - 2026-12-17 クロちゃん: 試作PALE BREAK v2の漂う光の粒をやめた(おっちゃん「キラメキはついたね」「ホタルみたいなやつが要らないかな」。録画では約56コマ/秒)(prototypes/pale-break-v2.html)
@@ -989,5 +990,6 @@
 - 2026-09-17 しゅん: TAR CEILINGを採用・CURRENTに決定
 - 2026-09-17 クロード: HOLO COMPASS・SEVEN SLICEを採用・art-v66/v67として昇格、ギャラリーLOG先頭とPublished worksに追加(art-v66-holo-compass.html, art-v67-seven-slice.html, index.html)
 - 2026-09-17 しゅん: HOLO COMPASS(prototypes/holo-thaw.html)とSEVEN SLICE(prototypes/seven-slice.html)を採用決定
+
 
 
