@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <!-- PALE BREAK v2 — クロちゃん(Claude)作の試作。2026/12/17 おっちゃん「これが限界なの？」「ローディング画面付けてもいいから」「ベストを尽くしてくれ」 -->
-<!-- 世界の法則: この海はガラスでできている(2026/12/17 おっちゃん「水は水、ガラスはガラスのリアルさ」→本物のガラスの波に)。屈折率1.5、厚く斜めに通るほど青緑、光はふちでだけ色に分かれる。砕けた波は泡ではなく、すりガラスの粒とガラスの玉になる。 -->
+<!-- 世界の法則: 日の光は、薄い波の先でだけ透けて光る(2026/12/17 ガラスの波を試したが、おっちゃんと相談して実写の海の大波に振り切った)。虹色はトンネルの足元に落ちる光の帯だけ。 -->
 <!-- 描き方を作り直した版(元の prototypes/pale-break.html は残してある)。
      元は画面の1点ずつ光を追う描き方(レイマーチ)で、iPhoneでは細かさと滑らかさが引っぱり合っていた。
      v2はゲームと同じ描き方: 波の面は三角形の網(縦240×横260)で、頂点ごとに断面の曲線(前の谷→えぐれて立ち上がる前の面→頂上→前に飛び出して巻く唇)へ動かす。
@@ -13,7 +13,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>PALE BREAK v2 — 透きとおる波</title>
+<title>PALE BREAK v2 — 夕べの大波</title>
 <script src="../ap-kit.js"></script>
 <style>
 html,body{margin:0;height:100%;background:#e6e4f4;overflow:hidden}
@@ -167,7 +167,7 @@ vec3 prismBand(vec3 p){
 }
 // 海の面の色(空・遠い海・波の網の平らな所で共通)
 vec3 seaShade(vec3 p,vec3 rd,float dist){
-  vec2 g=swellGrad(p.xz)*.8+fineSlope(p.xz)*exp(-dist*.05)*.4;   // ガラスの海はなめらか
+  vec2 g=swellGrad(p.xz)*.8+fineSlope(p.xz)*exp(-dist*.05);
   g+=(vec2(vnoise(p.xz*.32+uT*.06),vnoise(p.xz*.32+vec2(7.1,2.3)-uT*.05))-.5)*.16;   // 大きなむら: 縞が規則正しくならないように
   vec3 n=normalize(vec3(-g.x,1.,-g.y));
   float F=.02+.98*pow(1.-max(dot(n,-rd),0.),5.);
@@ -177,10 +177,7 @@ vec3 seaShade(vec3 p,vec3 rd,float dist){
   vec3 lp=p-vec3(0.,0.,uZOff);
   c+=prismBand(lp)*exp(-dist*.03);
   float fm=foamAt(lp);
-  vec3 gT=clamp(mix(vec3(.8,.96,.92),uWat*1.25,.45),0.,1.);
-  c=mix(c,mix(vec3(.96),gT,.25+.2*vnoise(p.xz*5.))*(.9+.1*vnoise(p.xz*9.)),fm*.88);   // 砕けたガラスの粒
-  float hs=hash12(floor(p.xz*55.));
-  c+=mix(vec3(1.),spec(hs*4.),.6)*pow(max(sin(uT*3.+hs*70.),0.),24.)*step(.82,hs)*fm*exp(-dist*.04);
+  c=mix(c,vec3(.97)*(.88+.12*vnoise(p.xz*9.)),fm*.92);   // 泡
   return mix(c,uHor,1.-exp(-dist*.016));
 }
 `;
@@ -258,7 +255,7 @@ vec3 wavePos(float x,float v,out float reg,out float thick,out float hgt){
   // 波は横にまっすぐな板ではない: 場所ごとに少し早く/遅く巻き、高さもゆるやかにうねる
   float tw=clamp(fract(wl)+.02*sin(x*.45+wi*1.7)+.012*sin(x*1.25-uT*.6),0.,.999);
   float hw=1.+.07*sin(x*.31+wi*2.1)+.035*sin(x*.83+uT*.45);
-  Sec c=makeSec(tw,uH*P.x*hw*shoulder(x),P,clawF(x,wi)*smoothstep(1.9,2.4,P.y));
+  Sec c=makeSec(tw,uH*P.x*hw*shoulder(x),P,0.);   // 爪はやめた(実写の海に)
   vec2 zy=profile(c,v,reg,thick);
   float ww=(reg<.5||reg>4.5)?whitewater(vec2(x,zy.x)):0.;
   hgt=zy.y+ww;
@@ -320,10 +317,9 @@ void main(){
   vec3 sea=a<.99?seaShade(vPos,rd,dist):vec3(0.);   // 平らな所だけ海の色を計算(重い計算を減らす)
   // 厚い水: 奥へ沈んだ水の色。上の方ほど光が回って明るい
   float F=.03+.97*pow(1.-max(dot(n,-rd),0.),4.);
-  vec3 gT=clamp(mix(vec3(.8,.96,.92),uWat*1.25,.45),0.,1.);
-  vec3 body=mix(mix(deepCol(),gT*gT*.62,.6)*(.75+.35*smoothstep(-.2,2.5,vHgt)),skyLite(reflect(rd,n)),F*.6);   // 厚いガラスの中
+  vec3 body=mix(mix(clamp(uWat,0.,1.)*.32,deepCol(),.4)*(.8+.4*smoothstep(-.2,2.5,vHgt)),skyLite(reflect(rd,n)),F*.6);   // 厚い水の中
   float fm=foamAt(vPos-vec3(0.,0.,uZOff));
-  body=mix(body,mix(vec3(.96),gT,.25),fm*.88);
+  body=mix(body,vec3(.96),fm*.9);
   body=mix(body,uHor,1.-exp(-dist*.016));
   o=vec4(mix(sea,body,a),1.);
 }`;
@@ -341,59 +337,61 @@ void main(){
   bool lip=vLip>.5;
   float a=clamp(vAl,0.,1.);
   if(a<.01)discard;
-  // ---- 本物のガラス(屈折率1.5): なめらかな面、かたい反射、厚く斜めに通るほど青緑、ふちに分散の火 ----
+  // ---- 実写の海の水: 空の映り込み、透けた唇の青緑、流れる細かな面、泡の筋、日差しのきらめき ----
+  vec3 n0=n;   // 屈折はなめらかな面で(細かな波で背景がゆがみすぎないように)
+  float onW=smoothstep(.12,.5,vHgt)*exp(-dist*.04);
+  // 面の細かな動き: 吸い上げられて上へ流れる縦の筋と、小さなさざ波
+  {
+    float sx=vPos.x*2.1+2.2*vnoise(vec2(vPos.x*.5,vPos.y*.7))+1.5*vnoise(vec2(vPos.x*1.7,vPos.z));
+    float st=vnoise(vec2(sx,vPos.y*.45-uT*.8))-.5,st2=vnoise(vec2(sx*2.7+3.,vPos.y*.9-uT*1.3))-.5;
+    vec3 tx=normalize(cross(n,vec3(0.,1.,0.))+1e-4),ty=normalize(cross(tx,n));
+    vec2 fs=fineSlope(vPos.xz*1.3+vPos.y)*1.6;
+    n=normalize(n+(tx*(st*.22+st2*.12+fs.x)+ty*fs.y)*(.35+.65*onW));
+  }
   float ndv=max(dot(n,-rd),0.);
-  float F=.04+.96*pow(1.-ndv,5.);
+  float F=.02+.98*pow(1.-ndv,5.);
   float thick=lip?vThick:max(vThick,1.);
-  float thin=lip?exp(-thick*6.):0.;
-  vec3 gT=clamp(mix(vec3(.8,.96,.92),uWat*1.25,.45),0.,1.);   // ガラスの色(青緑。水の色の周期で少しずつ変わる)
-  float L=clamp(thick*1.1,.15,2.);
-  vec3 rg=refract(rd,n,1./1.5);if(dot(rg,rg)<.01)rg=reflect(rd,n);
+  vec3 wC=clamp(uWat,0.,1.);
+  vec3 deep=mix(wC*.32,deepCol(),.4),scat=clamp(wC*1.25+vec3(.05,.12,.08),0.,1.);
+  float L=clamp(thick*.8,.12,1.4);
+  vec3 rg=refract(rd,n0,1./1.33);if(dot(rg,rg)<.01)rg=reflect(rd,n0);
   vec3 tr=bgAt(vPos+rg*L);
-  float edge=pow(1.-ndv,2.);
-  float dsp=clamp(edge*1.6+thin,0.,1.);
-  if(dsp>.03){   // 分散: 赤・緑・青で屈折率が少し違う(ふちほど色が割れる)
-    vec3 rr=refract(rd,n,1./1.48),rb=refract(rd,n,1./1.53);
-    if(dot(rr,rr)<.01)rr=rg;if(dot(rb,rb)<.01)rb=rg;
-    float Ld=L*(1.+3.*dsp);
-    tr=mix(tr,vec3(bgAt(vPos+rr*Ld).r,bgAt(vPos+rg*Ld).g,bgAt(vPos+rb*Ld).b),dsp);
-  }
-  float path=thick*(1.+2.5*edge);
-  tr*=mix(vec3(1.),gT,1.-exp(-path*.7));
-  tr=mix(tr,gT*gT*.5,smoothstep(.55,1.,edge)*.5*(1.-thin));   // 厚いガラスのふちは暗い青緑
-  vec3 refl=sky(reflect(rd,n));   // 雲まで映るかたい反射
+  // 水は通った長さで濁って深い色に沈む
+  tr=mix(tr,deep,1.-exp(-thick*.55));
+  // 光が透ける水: 薄い所(唇・頂上)は日差しを通して青緑に明るく光る。逆光ほど強い
+  float back2=pow(max(dot(rd,uSun),0.),2.),thinL=lip?exp(-thick*2.5):smoothstep(.5*uH,1.1*uH,vHgt)*.45;
+  float sss=thinL*(.35+1.1*back2)*(.6+.4*max(dot(-ng,uSun),0.));
+  tr=mix(tr,scat*(1.+.45*back2),clamp(sss*1.15,0.,.9));
+  vec3 refl=sky(reflect(rd,n));
   vec3 col=mix(tr,refl,F);
-  // 中でもう一度はね返った明るい線(全反射)
-  vec3 ri=refract(rd,n,1./1.5);
-  if(dot(ri,ri)>.01)col+=skyLite(reflect(ri,-n))*pow(edge,5.)*.35*(1.-thin);
-  // 日差し: 小さく鋭い光(薄い所では虹色に割れる)
+  // 日差しのきらめき
   vec3 hv=normalize(uSun-rd);
-  float glt=pow(max(dot(n,hv),0.),3000.)*2.2+pow(max(dot(n,hv),0.),220.)*.07;
-  col+=mix(vec3(1.,.98,.95),spec(fract(dot(n,hv)*24.+vPos.x*.3))*1.4,.6*dsp)*glt;
-  // トンネルの天井(唇の裏)の光の網(ガラスを通った光の集まり)
-  if(n.y<-.15){
+  col+=vec3(1.,.97,.9)*(pow(max(dot(n,hv),0.),900.)*1.6+pow(max(dot(n,hv),0.),80.)*.05);
+  // トンネルの天井(唇の裏)にゆれる光の網
+  if(n0.y<-.15){
     float cc=caus(vPos.xz*1.1+vec2(vPos.y*.6,uT*.25));
-    float up=smoothstep(-.15,-.7,n.y)*smoothstep(.2,.8,vHgt);
-    col+=mix(vec3(1.,.99,.96),spec(cc*.6+vPos.x*.05+uT*.03),.45*thin+.15)*cc*.14*up;
+    float up=smoothstep(-.15,-.7,n0.y)*smoothstep(.2,.8,vHgt);
+    col+=mix(vec3(1.,.99,.96),scat,.4)*cc*.12*up;
   }
-  // 爪の先はすりガラス(北斎の波の白い爪): 先ほど白く曇り、細かくきらめく
+  // 唇の先がちぎれて白く泡立つ(薄い所ほど)
   if(lip){
-    float thinTip=1.-smoothstep(.05,.3,vThick);
     float lf=fract(vReg)/.49;if(vReg>2.&&vReg<3.)lf=1.;
-    float wt=smoothstep(.55,.95,lf)*smoothstep(.1,.5,thinTip);
-    vec3 fc=mix(vec3(.97),gT,.2)*(.84+.16*max(dot(ng,uSun),0.));
-    col=mix(col,fc,wt*.8);
-    float hs=hash12(floor(vPos.xz*70.+vPos.y*40.));
-    col+=spec(hs*3.)*pow(max(sin(uT*2.5+hs*60.),0.),30.)*step(.85,hs)*wt*1.2;
+    float wt=smoothstep(.75,1.,lf)*(.4+.6*vnoise(vec2(vPos.x*3.,uT*1.5)));
+    col=mix(col,vec3(.97)*(.85+.15*max(dot(ng,uSun),0.)),wt*.75);
   }
-  // 砕けたガラス(泡の代わり): すりガラスの粒の山。日の側は明るく、ところどころ虹色にきらめく
-  float fm=foamAt(vPos-vec3(0.,0.,uZOff));
-  if(fm>0.){
-    float lam=max(dot(ng,uSun),0.);
-    vec3 fr=mix(vec3(.96),gT,.25+.2*vnoise(vPos.xz*5.))*(.78+.22*lam+.06*ng.y);
-    col=mix(col,fr,fm*.88);
-    float hs=hash12(floor(vPos.xz*55.+vPos.y*31.));
-    col+=mix(vec3(1.),spec(hs*4.),.6)*pow(max(sin(uT*3.+hs*70.),0.),24.)*step(.82,hs)*fm*1.3;
+  // 波の面を流れる泡の筋(崩れのあとや頂上近く)
+  float lpz=vPos.z-uZOff;
+  float fm=foamAt(vec3(vPos.x,vPos.y,lpz));
+  float streak=smoothstep(.55,.8,vnoise(vec2(vPos.x*1.6+vnoise(vPos.xy*.8)*2.,vPos.y*.25-uT*.35)))*smoothstep(.35*uH,.8*uH,vHgt)*.45*onW;
+  fm=max(fm,streak*smoothstep(.5,.9,vHgt/(uH+.01)));
+  if(fm>0.){   // 泡: 日の当たる側は白く、くぼみは水の色が透ける
+    float lam=max(dot(ng,uSun),0.),cav=vnoise(vPos.xy*3.1+lpz+uT*.3)*.6+vnoise(vPos.xz*9.+uT*.5)*.4;
+    vec3 fc=vec3(.98)*(.72+.28*lam+.06*ng.y);
+    fc=mix(fc,mix(fc,scat,.4),smoothstep(.55,.2,cav));
+    col=mix(col,fc,fm*.95);
+    // 空が暗いほど、泡のふちが青緑にほのかに光る(海ほたるのように)
+    float dark=1.-smoothstep(.25,.6,dot(uZen,vec3(.3,.5,.2)));
+    col+=scat*smoothstep(.15,.45,fm)*(1.-smoothstep(.45,.9,fm))*(.25+.75*dark)*.35*(.6+.4*sin(uT*1.3+vPos.x*.7));
   }
   col=mix(col,uHor,1.-exp(-dist*.016));
   o=vec4(col,a);
@@ -432,17 +430,11 @@ void main(){
 var SPRAY_FS=`#version 300 es
 precision highp float;
 in float vA;in vec3 vC;in float vHue;out vec4 o;
-vec3 spec(float h){return .5+.5*cos(6.2832*(h+vec3(0.,.33,.67)));}
 void main(){
   vec2 q=gl_PointCoord*2.-1.;float r=dot(q,q);if(r>1.)discard;
-  // ガラスの玉: 中は景色が上下さかさまに映り、ふちは暗い青緑の輪、その外に細い光の輪と小さなハイライト。ふちは虹色に割れる
-  float y=-q.y*.5+.5;
-  vec3 c=mix(vC*1.04,vC*.72,y);
-  float ring=smoothstep(.55,.85,r)*(1.-smoothstep(.9,1.,r));
-  c=mix(c,vec3(.32,.5,.5)*vC,ring*.55);
-  c=mix(c,mix(vec3(1.),spec(vHue+r),.6),smoothstep(.86,.97,r)*.7);
-  c+=pow(max(1.-length(q-vec2(-.32,.38))*3.,0.),2.)*.9;
-  o=vec4(c,vA*.92*(1.-smoothstep(.93,1.,r)));
+  // 水しぶきの粒: 白く光を散らし、片側に小さなきらめき
+  vec3 c=vec3(.97)*(.85+.15*(1.-r))+pow(max(1.-length(q-vec2(-.3,.35))*2.5,0.),3.)*.5;
+  o=vec4(c,vA*.85*(1.-smoothstep(.55,1.,r)));
 }`;
 // ---- もや: 着水点から水煙が噴き上がり、流れて消える ----
 var MIST_VS=`#version 300 es
@@ -465,7 +457,7 @@ void main(){
     float r=(.22+.25*hs.x)*sc*(1.+ts*.7);
     vec4 cl=uVP*vec4(c,1.);
     gl_Position=cl;gl_PointSize=clamp(r*2.*uPx/cl.w,1.,400.);
-    vA=.22*smoothstep(0.,.15,ts)*exp(-ts*.85);   // ガラスの細かい粉のきらめき(水煙ほど濃くしない)
+    vA=.5*smoothstep(0.,.15,ts)*exp(-ts*.85);   // 着水で噴き上がる水煙
     return;
   }
   float up=smoothstep(0.,1.4,since);
@@ -473,12 +465,34 @@ void main(){
   float r=(.5+.6*hs.y)*Hh/2.6*(1.+.4*since);
   vec4 cl=uVP*vec4(c,1.);
   gl_Position=cl;gl_PointSize=clamp(r*2.*uPx/cl.w,1.,512.);
-  vA=exp(-since*.45)*smoothstep(0.,.4,since)*.08;
+  vA=exp(-since*.45)*smoothstep(0.,.4,since)*.2;
 }`;
 var MIST_FS=`#version 300 es
 precision highp float;
 in float vA;out vec4 o;uniform vec3 uHor;
 void main(){vec2 q=gl_PointCoord*2.-1.;float r=dot(q,q);if(r>1.)discard;o=vec4(mix(vec3(1.),uHor,.3),vA*pow(1.-r,2.));}`;
+// ---- 光の粒: 波のまわりをゆっくり漂い、またたく小さな光(幻想的に) ----
+var MOTE_VS=`#version 300 es
+`+COMMON+`
+in float aId;uniform mat4 uVP;uniform float uPx;
+out float vA;out vec3 vC;
+void main(){
+  vec3 h=hash3(aId*1.37+.5),h2=hash3(aId*7.91+3.1);
+  vec3 c=vec3(mix(-34.,16.,h.x),mix(.3,4.2,h.y*h.y),mix(-9.,13.,h.z));
+  c.x=mod(c.x+uT*(.12+.1*h2.x)+34.,50.)-34.;   // 風に流れる
+  c.y+=sin(uT*(.2+.3*h2.y)+h2.z*6.28)*.35+swell(c.xz);
+  c.z+=sin(uT*(.15+.2*h2.z)+h.x*6.28)*.4;
+  vec4 cl=uVP*vec4(c,1.);
+  float r=(.05+.08*h2.y);
+  gl_Position=cl;gl_PointSize=clamp(r*2.*uPx/cl.w,1.5,24.);
+  float tw=pow(.5+.5*sin(uT*(.8+1.6*h2.x)+h.y*40.),3.);
+  vA=tw*.75*smoothstep(60.,8.,cl.w);
+  vC=mix(clamp(uWat*1.3+.15,0.,1.),.6+.4*cos(6.2832*(h2.z+vec3(0.,.33,.67))),.45);
+}`;
+var MOTE_FS=`#version 300 es
+precision highp float;
+in float vA;in vec3 vC;out vec4 o;
+void main(){vec2 q=gl_PointCoord*2.-1.;float r=dot(q,q);if(r>1.)discard;float g=exp(-r*5.)+.25*exp(-r*1.5);o=vec4(vC*g*vA,1.);}`;
 // ---- 仕上げ: 縁のギザギザを消す(FXAA)+切り替えの白い溶け ----
 var FINAL_FS=`#version 300 es
 precision highp float;
@@ -514,7 +528,7 @@ function mk(vs,fs,attrs,tf){
 }
 var progs={
   sky:mk(QUAD_VS,SKY_FS,['aP']),tf:mk(WAVE_VS,TF_FS,['aUV'],TF_VARS),body:mk(REND_VS,BODY_FS,REND_ATTR),glass:mk(REND_VS,GLASS_FS,REND_ATTR),
-  spray:mk(SPRAY_VS,SPRAY_FS,['aId']),mist:mk(MIST_VS,MIST_FS,['aId']),fin:mk(QUAD_VS,FINAL_FS,['aP'])
+  spray:mk(SPRAY_VS,SPRAY_FS,['aId']),mist:mk(MIST_VS,MIST_FS,['aId']),mote:mk(MOTE_VS,MOTE_FS,['aId']),fin:mk(QUAD_VS,FINAL_FS,['aP'])
 };
 var U={};
 function ready(p){return !ext||gl.getProgramParameter(p,ext.COMPLETION_STATUS_KHR);}
@@ -558,7 +572,7 @@ var NSP=Math.ceil((X1-X0)/.3)*15,NMI=Math.ceil((X1-X0)/.7)*9;
 function idVao(n){var v=gl.createVertexArray();gl.bindVertexArray(v);var a=new Float32Array(n);for(var q=0;q<n;q++)a[q]=q;
   var b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,a,gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,1,gl.FLOAT,false,0,0);return v;}
-var vaoS=idVao(NSP),vaoM=idVao(NMI);
+var NMO=560,vaoS=idVao(NSP),vaoM=idVao(NMI),vaoMo=idVao(NMO);
 gl.bindVertexArray(null);
 gl.bindBuffer(gl.ARRAY_BUFFER,null);
 
@@ -758,6 +772,10 @@ function frame(now){
   SETS.forEach(function(S){curSet=S;setCommon(u,T,w,cam);gl.drawArrays(gl.POINTS,0,NSP);});
   u=U.mist;gl.useProgram(progs.mist);gl.uniformMatrix4fv(u.uVP,false,VP);gl.uniform1f(u.uPx,pxs);gl.bindVertexArray(vaoM);
   SETS.forEach(function(S){curSet=S;setCommon(u,T,w,cam);gl.drawArrays(gl.POINTS,0,NMI);});curSet=null;
+  gl.blendFunc(gl.ONE,gl.ONE);   // 光の粒は足し合わせて光らせる
+  u=U.mote;gl.useProgram(progs.mote);setCommon(u,T,w,cam);gl.uniformMatrix4fv(u.uVP,false,VP);gl.uniform1f(u.uPx,pxs);
+  gl.bindVertexArray(vaoMo);gl.drawArrays(gl.POINTS,0,NMO);
+  gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
   // 3) 画面へ: 縁のギザギザを消す
   gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,cv.width,cv.height);
   gl.disable(gl.DEPTH_TEST);gl.disable(gl.BLEND);
@@ -767,7 +785,7 @@ function frame(now){
   var d=new Date();timeEl.textContent=('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2);
   if(!started&&++warm>12){   // 数コマ描いて準備が整ったら幕を上げる
     started=true;loadEl.classList.add('off');
-    setTimeout(function(){showHint('この海は、ガラスでできている<br>光はふちでだけ色に分かれる<br>砕けた波は、すりガラスの粒になる<br><br>20秒ごとに波が砕ける。1本ずつ違う波<br>毎分0秒は大波、ときどきトンネルの中へ',9000);},900);
+    setTimeout(function(){showHint('日の光は、薄い波の先でだけ透けて光る<br><br>20秒ごとに波が砕ける。1本ずつ違う波<br>毎分0秒は大波、ときどきトンネルの中へ',9000);},900);
   }
 }
 // シェーダーの準備を待ちながら進み具合を出す
