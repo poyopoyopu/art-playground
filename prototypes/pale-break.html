@@ -6,7 +6,8 @@
      崩れは波の肩の方へ走り、着水した所から泡ともやが上がって岸へ流れる。奥の小さな波は40秒ごと。
      空気の色は3分ごとに次の色へ移り、カメラは2分40秒かけて波の肩の先(トンネルをのぞく)⇄斜め前をゆっくり回り込む。
      偶数分の0秒の大波と5分ごとの大波では、着水の約10秒前にトンネルの中へ入り、波と一緒に横へ進んで出口を見る。崩れが追いつく前に肩から外へ抜ける。
-     ✦=空気の色を1つ先へ(ラベンダー/桃/薄荷/真珠)。
+     水の色は2分ごとに次の色へ移る(アクア/サファイア/ローズ/若葉/すみれ)。
+     ✦=空気の色と水の色を1つ先へ(空気: ラベンダー/桃/薄荷/真珠)。
      描き方(2026/12/16 作り直し。おっちゃん「波がいまいちなのかなー」): 波の断面は一本の曲線(円弧をなめらかにつないだもの)。
      前の谷 → えぐれて立ち上がる前の面 → 頂上 → 前に飛び出して巻く唇。唇は曲線の外側にだけ厚みを持つ膜で、根元から先へ薄くなり、着水の瞬間に先が水面に届く。
      しぶきは唇の膜がちぎれた筋が、粒にくずれていく。巻いた波は着水のあと白く崩れる。
@@ -50,7 +51,7 @@ var FS=`#version 300 es
 precision highp float;
 in vec2 v;out vec4 o;
 uniform vec2 uRes;uniform float uT,uW,uH,uFixIdx,uPer,uFade,uFov;
-uniform vec3 uCam,uTgt,uSky,uHor,uZen,uFloor,uSun;
+uniform vec3 uCam,uTgt,uSky,uHor,uZen,uFloor,uSun,uWat;
 #define FLOOR -1.9
 #define KX .012
 float smin(float a,float b,float k){float h=clamp(.5+.5*(b-a)/k,0.,1.);return mix(b,a,h)-k*h*(1.-h);}
@@ -292,10 +293,10 @@ float caus(vec2 q){
   }
   return c;
 }
-vec3 deepCol(){return mix(uZen,uFloor,.3)*.66;}
+vec3 deepCol(){return mix(mix(uZen,uFloor,.3)*.66,uWat*.74,.78);}   // 水の色(2分ごとに移る)
 vec3 floorCol(vec2 q,float dist){
   float rip=.5+.5*sin(q.x*3.4+q.y*.8+2.*vnoise(q*.7));   // 砂紋
-  vec3 c=uFloor*(.7+.07*rip+.05*vnoise(q*9.))+vec3(1.,.99,.97)*.15*caus(q);
+  vec3 c=mix(uFloor,uWat,.5)*(.7+.07*rip+.05*vnoise(q*9.))+vec3(1.,.99,.97)*.15*caus(q);
   return mix(c,deepCol(),1.-exp(-dist*.06));   // 水が厚いほど深い色に沈む
 }
 vec3 env(vec3 o,vec3 d){
@@ -344,7 +345,7 @@ void main(){
   vec3 fw=normalize(uTgt-ro),rt=normalize(cross(fw,vec3(0.,1.,0.))),up=cross(rt,fw);
   vec3 rd=normalize(fw*uFov+uv.x*rt+uv.y*up);
   float t=0.;bool hit=false;
-  for(int i=0;i<120;i++){
+  for(int i=0;i<100;i++){
     vec3 p=ro+rd*t;float d=map(p);
     if(d<.0013*t+.0008){hit=true;break;}
     t+=d;if(t>55.)break;
@@ -484,6 +485,8 @@ var PALS=[
   {sky:[.76,.9,.89],hor:[.955,.99,.98],zen:[.52,.78,.8],flo:[.78,.88,.87]},   // 薄荷
   {sky:[.86,.85,.88],hor:[.985,.98,.975],zen:[.68,.69,.78],flo:[.85,.84,.86]} // 真珠
 ];
+// 水の色: 空気の色とは別に2分ごとに次の色へ、30秒かけて移る(アクア/サファイア/ローズ/若葉/すみれ)
+var WATS=[[.58,.84,.88],[.5,.6,.9],[.9,.62,.76],[.62,.86,.72],[.7,.6,.9]],wat=WATS[0].slice();
 var palI=0,pal=JSON.parse(JSON.stringify(PALS[0])),sun=[-.86,.42,-.38];   // 太陽は波の向こう(逆光でガラスが光る)
 function lerp3(a,b,k){for(var i=0;i<3;i++)a[i]+=(b[i]-a[i])*k;}
 function smooth(a,b,x){x=Math.min(Math.max((x-a)/(b-a),0),1);return x*x*(3-2*x);}
@@ -557,18 +560,25 @@ function tubeCam(w){
 // ===== 描画 =====
 var t0=performance.now(),last=t0;
 // 解像度の自動調整: 8コマごとの平均で素早く下げる。大波・トンネルの中(重い場面)は別の値を覚えておき、来る前から切り替える
-var scales={n:.62,h:.48},mode='n',acc=0,cnt=0,cool=0,good=0;
+var scales={n:.62,h:.48},mode='n',acc=0,cnt=0,cool=0,good=0,capped=false,dropFrom=0,dropA=0;
+// capped=端末が30コマ/秒に絞っている(iPhoneの低電力モードなど)。そのときは解像度を下げても速くならないので下げすぎない
 function bigIdx(i){var P=wpJS(i);return P[0]>=1;}
 function adapt(dt,heavy){
   var m=heavy?'h':'n';
-  if(m!==mode){mode=m;scales.h=Math.min(scales.h,scales.n*.85);SCALE=scales[m];resize();acc=0;cnt=0;cool=8;return;}
+  if(m!==mode){mode=m;scales.h=Math.min(scales.h,scales.n*.85);SCALE=scales[m];resize();acc=0;cnt=0;cool=8;dropFrom=0;return;}
   if(cool>0){cool--;return;}
   acc+=dt;cnt++;
   if(cnt<8)return;
   var a=acc/cnt;acc=0;cnt=0;
-  if(a>.022&&SCALE>.26){SCALE=Math.max(.26,SCALE*(a>.05?.78:.9));scales[mode]=SCALE;resize();cool=6;good=0;}
-  else if(a<.0175){if(++good>12&&SCALE<.9){SCALE=Math.min(.9,SCALE*1.05);scales[mode]=SCALE;resize();good=0;cool=6;}}
+  if(dropFrom){   // 直前に下げた: 速くならなかったら30コマ/秒の上限とみなして戻す
+    if(a>dropA*.93&&a>.029&&a<.038){capped=true;SCALE=dropFrom;scales[mode]=SCALE;resize();cool=6;}
+    dropFrom=0;return;
+  }
+  var hi=capped?.0375:.019,lo=capped?.0345:.0172;   // 60コマ/秒を目指す(上限30なら30)
+  if(a>hi&&SCALE>.26){dropFrom=SCALE;dropA=a;SCALE=Math.max(.26,SCALE*(a>.045?.78:.9));scales[mode]=SCALE;resize();cool=4;good=0;}
+  else if(a<lo){if(++good>(capped?20:12)&&SCALE<.9){SCALE=Math.min(.9,SCALE*1.05);scales[mode]=SCALE;resize();good=0;cool=6;}}
   else good=0;
+  if(capped&&a<.025)capped=false;   // 上限が外れた(低電力モード解除など)
 }
 var camS=null,tgtS=null;
 function frame(now){
@@ -582,6 +592,8 @@ function frame(now){
   var A0=PALS[(ki+palI)%4],A1=PALS[(ki+palI+1)%4];
   var P={sky:[0,0,0],hor:[0,0,0],zen:[0,0,0],flo:[0,0,0]};
   ['sky','hor','zen','flo'].forEach(function(n){for(var i=0;i<3;i++)P[n][i]=A0[n][i]+(A1[n][i]-A0[n][i])*kf;});
+  var wk=ds/120+.5,wi2=Math.floor(wk),wf2=smooth(1-30/120,1,wk-wi2),W0=WATS[(wi2+palI)%WATS.length],W1=WATS[(wi2+palI+1)%WATS.length];
+  lerp3(wat,[W0[0]+(W1[0]-W0[0])*wf2,W0[1]+(W1[1]-W0[1])*wf2,W0[2]+(W1[2]-W0[2])*wf2],.03);
   lerp3(pal.sky,P.sky,.03);lerp3(pal.hor,P.hor,.03);lerp3(pal.zen,P.zen,.03);lerp3(pal.flo,P.flo,.03);
   var tg=[TGT[0],TGT[1],TGT[2]];   // 縦画面では巻いた唇が真ん中に来るように
   // カメラは2分40秒かけて、波の横(トンネルをのぞく)⇄斜め前(巻いた形を見る)をゆっくり回り込む
@@ -602,7 +614,7 @@ function frame(now){
   gl.uniform1f(U.uPer,PERIOD);gl.uniform1f(U.uFade,fade);gl.uniform1f(U.uFov,fov);
   gl.uniform1f(U.uFixIdx,FIX!==null?parseFloat(FIX):-1);
   gl.uniform3fv(U.uCam,cam);gl.uniform3fv(U.uTgt,tg);
-  gl.uniform3fv(U.uSky,pal.sky);gl.uniform3fv(U.uHor,pal.hor);gl.uniform3fv(U.uZen,pal.zen);gl.uniform3fv(U.uFloor,pal.flo);
+  gl.uniform3fv(U.uSky,pal.sky);gl.uniform3fv(U.uHor,pal.hor);gl.uniform3fv(U.uZen,pal.zen);gl.uniform3fv(U.uFloor,pal.flo);gl.uniform3fv(U.uWat,wat);
   var sl=Math.hypot(sun[0],sun[1],sun[2]);gl.uniform3f(U.uSun,sun[0]/sl,sun[1]/sl,sun[2]/sl);
   gl.drawArrays(gl.TRIANGLES,0,3);
   var d=new Date();timeEl.textContent=('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2);
@@ -618,7 +630,7 @@ APKit.init({
   canvas:cv, gifName:'pale-break-loop', clockFormat:'spec',
   dock:true, autoHide:true, fullscreenButton:false,
   buttons:[
-    {label:'✦',name:'mutate',onClick:function(){palI=(palI+1)%PALS.length;}}   // 空気の色を1つ先へ
+    {label:'✦',name:'mutate',onClick:function(){palI=(palI+1)%20;}}   // 空気の色と水の色を1つ先へ
   ]
 });
 showHint('この海の水は、色のないガラス<br>光は縁でしか色に分かれない<br><br>20秒ごとに波が砕ける。1本ずつ違う波<br>毎分0秒は大波、5分ごとにもっと大きな波<br>大波のとき、ときどきトンネルの中へ',9000);
