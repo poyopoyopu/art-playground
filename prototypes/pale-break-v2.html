@@ -240,13 +240,13 @@ vec2 profile(Sec c,float v,out float reg,out float thick,out float occ){
   float lr=clamp(c.ll*4./(c.A+.05),0.,1.4)/1.4;occ=0.;   // 唇の長さ: 長いほど下が影になる
   vec2 nE=vec2(-sin(c.a1),cos(c.a1));vec2 root=c.E+nE*2.*c.th0;
   if(v<.28){reg=0.;float f=v/.28;float z0=c.zc-3.*max(c.wb,2.4)-.5;/* 背中側はいつも同じだけ覆う(下げた海に穴を開けない) */float z=mix(z0,root.x,f);
-    float y=c.yT*exp(-pow(min(z-c.zc,0.)/max(c.wb,.05),2.));y=mix(y,root.y,smoothstep(.8,1.,f));
+    float y=c.yT*exp(-pow(min(z-c.zc,0.)/max(c.wb,.05),2.));y=mix(y,root.y,smoothstep(.45,1.,f)*smoothstep(.45,1.,f));
     thick=2.+y;return vec2(z,y);}
   if(v<.52){float f=(v-.28)/.24;reg=1.+f*.49;vec3 q=lipC(c,f);vec2 n=vec2(-sin(q.z),cos(q.z));thick=2.*TH(c,f);return q.xy+n*thick;}
   if(v<.55){reg=2.49;float g=(v-.52)/.03;vec3 q=lipC(c,1.);vec2 n=vec2(-sin(q.z),cos(q.z));float r=TH(c,1.);
     float an=-3.14159*g;vec2 rn=vec2(cos(an)*n.x-sin(an)*n.y,sin(an)*n.x+cos(an)*n.y);thick=2.*r;return q.xy+n*r+rn*r;}
   if(v<.75){float f=1.-(v-.55)/.2;reg=3.+f*.49;occ=lr*.85;vec3 q=lipC(c,f);thick=2.*TH(c,f);return q.xy;}
-  if(v<.9){reg=4.;float f=1.-(v-.75)/.15;occ=lr*smoothstep(.05,.75,f);thick=1.5+c.A*f;return faceP(c,f);}
+  if(v<.9){reg=4.;float f=1.-(v-.75)/.15;occ=lr*smoothstep(.05,.75,f);thick=mix(1.5+c.A*f,2.*c.th0,smoothstep(.7,1.,f));/* 頂上へ向かって唇の根元の厚さへなめらかに */return faceP(c,f);}
   reg=5.;float g=(v-.9)/.1;occ=lr*.6*(1.-smoothstep(.0,.25,g));float z=c.S.x+g*g*14.;
   thick=.6;return vec2(z,-.1*c.A*exp(-pow((z-c.S.x-.4*c.s)/(1.5*c.s),2.)));
 }
@@ -320,7 +320,7 @@ var BODY_FS=`#version 300 es
 `+COMMON+`
 in vec3 vPos,vN;in float vReg,vThick,vHgt,vAl,vLip,vOcc;out vec4 o;
 void main(){
-  if(vLip>.5)discard;
+  if(vLip>.5){float lf=fract(vReg)/.49;if(vReg>2.&&vReg<3.)lf=1.;if(lf>.12)discard;}   // 唇の根元だけは下絵にも描く(頂上にすき間の線を出さない)
   vec3 rd=normalize(vPos-uCam),n=normalize(vN);if(dot(n,rd)>0.)n=-n;
   float dist=length(vPos-uCam);
   float a=clamp(vAl,0.,1.);
@@ -361,7 +361,8 @@ void main(){
   }
   float ndv=max(dot(n,-rd),0.);
   float F=.02+.98*pow(1.-ndv,5.);
-  float thick=lip?vThick:max(vThick,1.);
+  float lw=1.-smoothstep(.5,1.4,vThick);   // 薄さで決める(唇と前の面の境目で値が飛ばない)
+  float thick=vThick;
   vec3 wC=clamp(uWat,0.,1.);
   vec3 deep=mix(wC*.32,deepCol(),.4),scat=clamp(wC*1.25+vec3(.05,.12,.08),0.,1.);
   float L=clamp(thick*.8,.12,1.4);
@@ -370,7 +371,7 @@ void main(){
   // 水は通った長さで濁って深い色に沈む
   tr=mix(tr,deep,1.-exp(-thick*.55));
   // 光が透ける水: 薄い所(唇・頂上)は日差しを通して青緑に明るく光る。逆光ほど強い
-  float back2=pow(max(dot(rd,uSun),0.),2.),thinL=lip?exp(-thick*2.5):smoothstep(.5*uH,1.1*uH,vHgt)*.45;
+  float back2=pow(max(dot(rd,uSun),0.),2.),thinL=mix(smoothstep(.5*uH,1.1*uH,vHgt)*.45,exp(-thick*2.5),lw);
   float sss=thinL*(.35+1.1*back2)*(.6+.4*max(dot(-ng,uSun),0.));
   tr=mix(tr,scat*(1.+.9*back2),clamp(sss*1.15,0.,.9));   // 透けた光は明るく(逆光で1を超える)
   tr*=1.-.45*vOcc;   // 巻いた唇の下は影
