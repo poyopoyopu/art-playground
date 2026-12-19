@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>TIME TREE — 枝の隙間ひとつひとつに、違う時刻の空</title>
+<!-- TIME TREE(時を刻む木) — クロちゃん(Claude)作。2026-12-19 試作1。
+     元ネタ: eric66699999氏『The Time Keeping Tree』(ムーちゃんが3AI共通メモで紹介、おっちゃん「いいアイデア」)。
+     静止画の再現ではなく、本当に時を刻む形にした。
+     法則: 枝の隙間(枝に囲まれた窓)は、木の中心から見たその窓の方角の時刻の空を映す。
+       真上=今、時計回り=未来、反時計回り=過去。木全体が24時間の文字盤になり、
+       時間が進むと夕焼けや夜の窓がゆっくり回っていく。真上の窓は、今の外の空と同じ色。
+     ・霜のついた裸の木はモノクロ。囲まれていない外の空も灰色。色があるのは隙間の窓だけ
+     ・木の形は日付で決まる(同じ日なら誰が見ても同じ木)。✦で別の木を生やす
+     ・毎分0秒、霜のきらめきが根元から枝先へ駆け上がる
+     ・空の色は東京の太陽の高さから計算(日の出・日の入りの時刻は季節で変わる)
+     確認用: ?t=17:30 で時刻を固定、?fast=1 で1日を2分で回す、?seed=数字 で木を固定
+     WebGL1・音なし -->
+<script src="../ap-kit.js"></script>
+<style>
+html,body{margin:0;height:100%;background:#8a8d90;overflow:hidden}
+canvas{display:block;width:100vw;height:100vh;height:100dvh;touch-action:none}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<script>
+(function(){
+'use strict';
+const cv=document.getElementById('cv');
+const Q=new URLSearchParams(location.search);
+const gl=cv.getContext('webgl',{preserveDrawingBuffer:true,antialias:false,alpha:false});
+
+/* ---------- 時刻 ---------- */
+const FIX=Q.get('t'), FAST=Q.get('fast')==='1', T0=Date.now();
+function nowDate(){
+  if(FIX){const p=FIX.split(':');const d=new Date();d.setHours(+p[0]||0,+p[1]||0,0,0);
+    return new Date(d.getTime()+(Date.now()-T0));}
+  if(FAST)return new Date(T0+(Date.now()-T0)*720);
+  return new Date();
+}
+/* 東京の太陽高度(度)。day=年内日数、h=地方時(時) */
+function sunElev(day,h){
+  const decl=-23.44*Math.cos(2*Math.PI*(day+10)/365)*Math.PI/180;
+  const lat=35.68*Math.PI/180;
+  const ha=(h-11.6)*15*Math.PI/180; // 東京は南中が約11:40
+  const s=Math.sin(lat)*Math.sin(decl)+Math.cos(lat)*Math.cos(decl)*Math.cos(ha);
+  return Math.asin(s)*180/Math.PI;
+}
+function dayOfYear(d){return Math.floor((d-new Date(d.getFullYear(),0,0))/864e5);}
+
+/* ---------- 空の色(太陽高度 → 天頂・地平・雲・光) ---------- */
+const hex=s=>[parseInt(s.slice(1,3),16)/255,parseInt(s.slice(3,5),16)/255,parseInt(s.slice(5,7),16)/255];
+// [高度, 天頂, 地平, 雲, 光(太陽のにじみ), 光の強さ, 星]
+const KEYS=[
+  [-90,'#060a1c','#111a38','#182040','#000000',0,1],
+  [-18,'#0a1230','#1a2450','#202a4a','#1a1030',0,1],
+  [-10,'#0b1640','#2a2f63','#2a3050','#6a3a70',.25,.6],
+  [-5, '#16296a','#7a4f86','#5a4a6e','#e0607a',.55,.15],
+  [-1, '#28488f','#e8735a','#8a5a70','#ff6a3a',.9,0],
+  [ 3, '#3a66b0','#ffa35a','#f2b08a','#ffb050',.85,0],
+  [10, '#3f7bd0','#ffd8a0','#fff0e0','#ffe0a0',.4,0],
+  [25, '#2f6fd6','#a8d0f4','#ffffff','#fff6e0',.15,0],
+  [90, '#2462d0','#9ccaf2','#ffffff','#ffffff',.1,0]
+].map(k=>[k[0],hex(k[1]),hex(k[2]),hex(k[3]),hex(k[4]),k[5],k[6]]);
+function skyAt(el,rising){
+  let i=0;while(i<KEYS.length-2&&el>KEYS[i+1][0])i++;
+  const a=KEYS[i],b=KEYS[i+1];let f=(el-a[0])/(b[0]-a[0]);f=Math.max(0,Math.min(1,f));f=f*f*(3-2*f);
+  const L=(x,y)=>x.map((v,j)=>v+(y[j]-v)*f);
+  const o={z:L(a[1],b[1]),h:L(a[2],b[2]),c:L(a[3],b[3]),g:L(a[4],b[4]),gs:a[5]+(b[5]-a[5])*f,st:a[6]+(b[6]-a[6])*f};
+  if(rising&&el>-12&&el<8){ // 朝焼けは夕焼けより少し冷たく、桃色寄り
+    const k=1-Math.abs(el+2)/10;
+    o.h=o.h.map((v,j)=>v+([.95,.62,.66][j]-v)*.35*k);
+    o.g=o.g.map((v,j)=>v+([1,.55,.6][j]-v)*.35*k);
+  }
+  return o;
+}
+
+/* ---------- 乱数 ---------- */
+function rng(seed){let s=seed>>>0||1;return()=>{s^=s<<13;s>>>=0;s^=s>>>17;s^=s<<5;s>>>=0;return s/4294967296;};}
+
+/* ---------- 木を生やす ---------- */
+let W=0,H=0,DPR=1,seed=0,nWin=0,winData=null,treeTex=null,idTex=null,parTex=null,parBuf=null,crownC=[0,0];
+
+function growTree(R,W,H){
+  const segs=[]; // [x0,y0,x1,y1,width,dist0,dist1,depth]
+  const S=H*(W>H?0.85:1);
+  const L0=S*0.24, MAXD=9;
+  function branch(x,y,ang,len,wid,dist,d){
+    const n=4;let cx=x,cy=y,a=ang;
+    const bend=(R()-.5)*0.5;
+    for(let i=0;i<n;i++){
+      a+=bend/n+(R()-.5)*0.28;
+      a+=(-Math.PI/2-a)*0.04*(d/MAXD); // ほんの少し上へ
+      const l=len/n, nx=cx+Math.cos(a)*l, ny=cy+Math.sin(a)*l;
+      const w0=wid*(1-0.25*i/n), w1=wid*(1-0.25*(i+1)/n);
+      segs.push([cx,cy,nx,ny,(w0+w1)/2,dist+l*i,dist+l*(i+1),d]);
+      cx=nx;cy=ny;
+    }
+    if(d>=MAXD||wid<0.9*DPR)return;
+    const k=R()<0.18&&d>1?3:2;
+    const spread=d<2?0.34+R()*0.16:0.42+R()*0.34;
+    for(let j=0;j<k;j++){
+      const t=k===2?(j?1:-1):(j-1);
+      const ca=a+t*spread*(0.7+R()*0.6)+(R()-.5)*0.2;
+      const cl=len*(0.74+R()*0.14)*(d===0?0.8:1);
+      branch(cx,cy,ca,cl,wid*(0.64+R()*0.08),dist+len,d+1);
+    }
+  }
+  const bx=W*(0.5+(R()-.5)*0.08);
+  branch(bx,H*1.03,-Math.PI/2+(R()-.5)*0.12,L0*1.1,L0*0.2,0,0);
+  return segs;
+}
+
+function build(){
+  DPR=Math.min(window.devicePixelRatio||1,1.5);
+  const cw=window.innerWidth,ch=window.innerHeight;
+  let w=Math.round(cw*DPR),h=Math.round(ch*DPR);
+  const mx=2.2e6; if(w*h>mx){const k=Math.sqrt(mx/(w*h));w=Math.round(w*k);h=Math.round(h*k);DPR*=k;}
+  W=w;H=h;cv.width=W;cv.height=H;
+  const R=rng(seed);
+  const segs=growTree(R,W,H);
+  let maxDist=1;for(const s of segs)maxDist=Math.max(maxDist,s[6]);
+
+  // 木(見た目): R=明るさ G=根元からの距離 B=窓の濃さ(口はぼかす) A=木
+  const tc=document.createElement('canvas');tc.width=W;tc.height=H;
+  const t=tc.getContext('2d');
+  t.lineCap='round';
+  // 影の芯
+  for(const s of segs){t.strokeStyle='rgb(70,0,0)';t.lineWidth=s[4];t.beginPath();t.moveTo(s[0],s[1]);t.lineTo(s[2],s[3]);t.stroke();}
+  // 上側に積もった霜
+  for(const s of segs){
+    const o=s[4]*0.18;t.strokeStyle='rgb(215,0,0)';t.lineWidth=s[4]*0.62;
+    t.beginPath();t.moveTo(s[0]-o*0.3,s[1]-o);t.lineTo(s[2]-o*0.3,s[3]-o);t.stroke();
+  }
+  // 霜の針(細い枝ほど多い)
+  t.lineWidth=Math.max(0.6,0.7*DPR);
+  const R2=rng(seed*7+3);
+  for(const s of segs){
+    if(s[7]<4)continue;
+    const dx=s[2]-s[0],dy=s[3]-s[1],L=Math.hypot(dx,dy);if(L<1)continue;
+    const n=Math.floor(L/(3*DPR)*(s[7]>8?1.2:0.7));
+    const nxp=-dy/L,nyp=dx/L;
+    for(let i=0;i<n;i++){
+      const u=R2(),px=s[0]+dx*u,py=s[1]+dy*u,sd=R2()<.5?-1:1;
+      const ln=(1.5+R2()*3.5)*DPR*(s[7]>8?1:0.8);
+      const ex=px+(nxp*sd*0.8+dx/L*0.5)*ln, ey=py+(nyp*sd*0.8+dy/L*0.5)*ln;
+      t.strokeStyle='rgb('+(180+R2()*70|0)+',0,0)';
+      t.beginPath();t.moveTo(px,py);t.lineTo(ex,ey);t.stroke();
+    }
+  }
+  const img=t.getImageData(0,0,W,H).data;
+  // 距離と霜を別のキャンバスで(G・B)
+  const dc=document.createElement('canvas');dc.width=W;dc.height=H;
+  const d2=dc.getContext('2d');d2.lineCap='round';
+  // 窓を区切るのは太い枝だけ(細い枝と霜は窓の上に重なって見える)
+  const mc=document.createElement('canvas');mc.width=W;mc.height=H;
+  const m2=mc.getContext('2d');m2.lineCap='round';m2.strokeStyle='#fff';
+  for(const s of segs){if(s[7]>7)continue;m2.lineWidth=Math.max(s[4],1.5*DPR);
+    m2.beginPath();m2.moveTo(s[0],s[1]);m2.lineTo(s[2],s[3]);m2.stroke();}
+  const mimg=m2.getImageData(0,0,W,H).data;
+  for(const s of segs){
+    const g=Math.round(255*s[5]/maxDist);
+    d2.strokeStyle='rgb('+g+','+g+','+g+')';d2.lineWidth=s[4]+3*DPR;
+    d2.beginPath();d2.moveTo(s[0],s[1]);d2.lineTo(s[2],s[3]);d2.stroke();
+  }
+  const dimg=d2.getImageData(0,0,W,H).data;
+  const tree=new Uint8Array(W*H*4), mask=new Uint8Array(W*H);
+  for(let i=0,p=0;i<W*H;i++,p+=4){
+    const a=img[p+3];
+    tree[p]=img[p];tree[p+1]=dimg[p];tree[p+2]=0;tree[p+3]=a;
+    mask[i]=mimg[p+3]>110?1:0;
+  }
+
+  // ---------- 隙間を窓に分ける ----------
+  // 枝を少し太らせて、細い出口を閉じる(閉じた所が窓になる)
+  const r=Math.max(3,Math.round(5*DPR));
+  const tmp=new Uint8Array(W*H), dil=new Uint8Array(W*H);
+  for(let y=0;y<H;y++){let run=-1e9;const o=y*W;
+    for(let x=0;x<W;x++){if(mask[o+x])run=x;tmp[o+x]=x-run<=r?1:0;}
+    run=1e9;for(let x=W-1;x>=0;x--){if(mask[o+x])run=x;if(run-x<=r)tmp[o+x]=1;}}
+  for(let x=0;x<W;x++){let run=-1e9;
+    for(let y=0;y<H;y++){if(tmp[y*W+x])run=y;dil[y*W+x]=y-run<=r?1:0;}
+    run=1e9;for(let y=H-1;y>=0;y--){if(tmp[y*W+x])run=y;if(run-y<=r)dil[y*W+x]=1;}}
+  // 太らせた木の外側を連結成分に。画面の端に触れるもの=外の空(0)
+  const lab=new Int32Array(W*H).fill(-1);
+  const q=new Int32Array(W*H);
+  const comps=[]; // [area, touchesEdge]
+  for(let s0=0;s0<W*H;s0++){
+    if(dil[s0]||lab[s0]>=0)continue;
+    const id=comps.length;let qh=0,qt=0;q[qt++]=s0;lab[s0]=id;let area=0,edge=false;
+    while(qh<qt){const p=q[qh++];area++;const x=p%W,y=(p/W)|0;
+      if(x===0||y===0||x===W-1||y===H-1)edge=true;
+      if(x>0&&!dil[p-1]&&lab[p-1]<0){lab[p-1]=id;q[qt++]=p-1;}
+      if(x<W-1&&!dil[p+1]&&lab[p+1]<0){lab[p+1]=id;q[qt++]=p+1;}
+      if(y>0&&!dil[p-W]&&lab[p-W]<0){lab[p-W]=id;q[qt++]=p-W;}
+      if(y<H-1&&!dil[p+W]&&lab[p+W]<0){lab[p+W]=id;q[qt++]=p+W;}}
+    comps.push([area,edge]);
+  }
+  // 窓の番号(1〜)。小さすぎる隙間と外は0
+  const minA=60*DPR*DPR, maxA=W*H*0.025; // 大きすぎる隙間はただの空(灰色)
+  const map=new Int32Array(comps.length);let nw=0;
+  for(let i=0;i<comps.length;i++)map[i]=(!comps[i][1]&&comps[i][0]>=minA&&comps[i][0]<=maxA&&nw<4000)?++nw:0;
+  const win=new Int32Array(W*H).fill(-1);
+  let qh=0,qt=0;
+  for(let p=0;p<W*H;p++)if(lab[p]>=0){win[p]=map[lab[p]];q[qt++]=p;}
+  // 太らせて隠れた本当の隙間へ、近い窓から広げる
+  while(qh<qt){const p=q[qh++];const v=win[p];const x=p%W,y=(p/W)|0;
+    if(x>0&&!mask[p-1]&&win[p-1]<0){win[p-1]=v;q[qt++]=p-1;}
+    if(x<W-1&&!mask[p+1]&&win[p+1]<0){win[p+1]=v;q[qt++]=p+1;}
+    if(y>0&&!mask[p-W]&&win[p-W]<0){win[p-W]=v;q[qt++]=p-W;}
+    if(y<H-1&&!mask[p+W]&&win[p+W]<0){win[p+W]=v;q[qt++]=p+W;}}
+  // 各窓の範囲と重心
+  const bb=new Float64Array((nw+1)*7); // minx,miny,maxx,maxy,sx,sy,n
+  for(let i=1;i<=nw;i++){bb[i*7]=1e9;bb[i*7+1]=1e9;bb[i*7+2]=-1;bb[i*7+3]=-1;}
+  for(let p=0;p<W*H;p++){const v=win[p];if(v>0){const x=p%W,y=(p/W)|0,o=v*7;
+    if(x<bb[o])bb[o]=x;if(y<bb[o+1])bb[o+1]=y;if(x>bb[o+2])bb[o+2]=x;if(y>bb[o+3])bb[o+3]=y;bb[o+4]+=x;bb[o+5]+=y;bb[o+6]++;}}
+  // 木の中心(窓の重心を、面積の平方根で重み付け)
+  let cx=0,cy=0,ca=0;for(let i=1;i<=nw;i++){const o=i*7,wt=Math.sqrt(bb[o+6]);cx+=bb[o+4]/bb[o+6]*wt;cy+=bb[o+5]/bb[o+6]*wt;ca+=wt;}
+  crownC=ca?[cx/ca,cy/ca]:[W/2,H*0.45];
+  // 窓ごとの時刻のずれ(時): 真上=0、時計回りに+、ぐるっと一周で24時間
+  winData=new Float32Array((nw+1)*3);
+  const R3=rng(seed*13+5);
+  for(let i=1;i<=nw;i++){const o=i*7;
+    const gx=bb[o+4]/bb[o+6]-crownC[0], gy=bb[o+5]/bb[o+6]-crownC[1];
+    let th=Math.atan2(gx,-gy); // 上=0、時計回り
+    let off=th/(2*Math.PI)*24+(R3()-.5)*0.35;
+    winData[i*3]=off;winData[i*3+1]=R3();winData[i*3+2]=0;
+  }
+  nWin=nw;
+  // 窓の地図テクスチャ: R,G=番号 B=窓の中の縦位置 A=窓の中の横位置
+  const idb=new Uint8Array(W*H*4);
+  for(let p=0;p<W*H;p++){const v=win[p];if(v>0){const o=v*7,x=p%W,y=(p/W)|0;
+    const hh=Math.max(1,bb[o+3]-bb[o+1]),ww=Math.max(1,bb[o+2]-bb[o]);
+    idb[p*4]=v&255;idb[p*4+1]=v>>8;idb[p*4+2]=Math.round(255*(y-bb[o+1])/hh);idb[p*4+3]=Math.round(255*(x-bb[o])/ww);}}
+
+  // 窓の口(外の空とつながる所)を柔らかくぼかす: 枝の画素は数えずに窓の割合を平均
+  {const rr=Math.max(2,Math.round(5*DPR));
+   const nI=new Float32Array(W*H),nT=new Float32Array(W*H),a1=new Float32Array(W*H),b1=new Float32Array(W*H);
+   for(let p=0;p<W*H;p++){if(!mask[p]){nT[p]=1;nI[p]=win[p]>0?1:0;}}
+   const box=(src,dst,horiz)=>{if(horiz){for(let y=0;y<H;y++){const o=y*W;let acc=0;
+       for(let x=-rr;x<W;x++){if(x+rr<W)acc+=src[o+x+rr];if(x-rr-1>=0)acc-=src[o+x-rr-1];if(x>=0)dst[o+x]=acc;}}}
+     else{for(let x=0;x<W;x++){let acc=0;
+       for(let y=-rr;y<H;y++){if(y+rr<H)acc+=src[(y+rr)*W+x];if(y-rr-1>=0)acc-=src[(y-rr-1)*W+x];if(y>=0)dst[y*W+x]=acc;}}}};
+   box(nI,a1,true);box(a1,nI,false);box(nT,b1,true);box(b1,nT,false);
+   for(let p=0;p<W*H;p++){let f=nT[p]>0?nI[p]/nT[p]:0;if(win[p]>0)f=Math.max(f,0.02);f=Math.min(1,f*1.4);tree[p*4+2]=Math.round(255*f*f*(3-2*f));}}
+  treeTex=upload(treeTex,W,H,tree,gl.LINEAR);
+  idTex=upload(idTex,W,H,idb,gl.NEAREST);
+  parBuf=new Uint8Array(4096*4*4);
+  parTex=upload(parTex,4096,4,parBuf,gl.NEAREST);
+  gl.viewport(0,0,W,H);
+  updateParams(true);
+}
+
+function upload(tex,w,h,data,filt){
+  if(!tex)tex=gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D,tex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,data);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,filt);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,filt);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  return tex;
+}
+
+/* ---------- 窓ごとの空(CPUで色を決めてテクスチャへ) ---------- */
+let nowSky=null,lastPar=0;
+function updateParams(force){
+  const t=performance.now();if(!force&&t-lastPar<250)return;lastPar=t;
+  const d=nowDate(),doy=dayOfYear(d);
+  const hNow=d.getHours()+d.getMinutes()/60+d.getSeconds()/3600;
+  const put=(row,i,c,a)=>{const o=(row*4096+i)*4;parBuf[o]=c[0]*255;parBuf[o+1]=c[1]*255;parBuf[o+2]=c[2]*255;parBuf[o+3]=Math.max(0,Math.min(255,a*255));};
+  const sk=h=>{h=((h%24)+24)%24;const e=sunElev(doy,h);return skyAt(e,h<12);};
+  nowSky=sk(hNow);
+  for(let i=1;i<=nWin;i++){
+    const s=sk(hNow+winData[i*3]);
+    put(0,i,s.z,s.st);put(1,i,s.h,s.gs);put(2,i,s.c,winData[i*3+1]);put(3,i,s.g,0);
+  }
+  gl.bindTexture(gl.TEXTURE_2D,parTex);
+  gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,4096,4,gl.RGBA,gl.UNSIGNED_BYTE,parBuf);
+}
+
+/* ---------- シェーダー ---------- */
+const VS='attribute vec2 p;varying vec2 uv;void main(){uv=p*.5+.5;uv.y=1.-uv.y;gl_Position=vec4(p,0,1);}';
+const FS=`precision highp float;varying vec2 uv;
+uniform sampler2D tTree,tId,tPar;uniform vec2 res;uniform float time,wave,night,amb;uniform vec3 outTop,outBot;
+float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+float n2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+  return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y);}
+float fbm(vec2 p){float s=0.,a=.5;for(int i=0;i<5;i++){s+=a*n2(p);p=p*2.03+vec2(1.7,9.2);a*=.5;}return s;}
+vec4 par(float id,float row){return texture2D(tPar,vec2((id+.5)/4096.,(row+.5)/4.));}
+void main(){
+  vec2 px=uv*res;
+  vec4 tr=texture2D(tTree,uv);
+  vec4 wi=texture2D(tId,uv);
+  float id=floor(wi.r*255.+.5)+floor(wi.g*255.+.5)*256.;
+  float sc=res.y/900.;
+  // 外の空: 灰色(モノクロ)
+  vec3 col=mix(outTop,outBot,uv.y);
+  col+= (fbm(px/(260.*sc)+vec2(time*.004,0.))-.5)*.06;
+  float wa=tr.b;
+  if(id>.5){
+    vec4 z=par(id,0.),hz=par(id,1.),cl=par(id,2.),gw=par(id,3.);
+    float v=wi.b,u=wi.a;
+    float g=pow(v,1.6);
+    vec3 sky=mix(z.rgb,hz.rgb,g);
+    // 太陽のにじみ(窓の下の方)
+    float glow=hz.a*exp(-pow((u-.5)*1.6,2.))*pow(v,3.);
+    sky=mix(sky,gw.rgb,clamp(glow,0.,1.));
+    // 星
+    float st=z.a;
+    if(st>.01){vec2 c=floor(px/(2.5*sc));float r=h21(c+id);
+      float tw=.6+.4*sin(time*2.+r*40.);
+      sky+=vec3(.9,.95,1.)*st*step(.996,r)*tw*(1.-v*.7);}
+    // 雲(窓ごとに量が違う。時の流れで流れる)
+    float amt=cl.a;
+    vec2 cp=px/(180.*sc)+vec2(time*.012+id*3.1,id*1.7);
+    float c=fbm(cp*vec2(.6,1.4));
+    float cov=smoothstep(.62-amt*.22,.85-amt*.2,c)*(1.-v*.35);
+    vec3 cc=mix(cl.rgb,gw.rgb,.35*hz.a*v);
+    cc*=.82+.25*(1.-v)+.2*fbm(cp*2.);
+    sky=mix(sky,cc,cov*.85);
+    col=mix(col,sky,wa);
+  }
+  // 霜の木(モノクロ)
+  float a=smoothstep(.15,.6,tr.a);
+  float lum=mix(.33,.93,tr.r);
+  lum*=amb;
+  // 毎分0秒のきらめき(根元→枝先)
+  float d=tr.g;
+  float w=exp(-pow((d-wave)*9.,2.))*step(-.05,wave)*step(wave,1.15);
+  float sp=step(.985,h21(floor(px/(1.5*sc))+floor(time*6.)));
+  lum+=w*(.35+sp*1.2)*(1.-night*.3);
+  col=mix(col,vec3(lum*.97,lum*.99,lum*1.02),a);
+  gl_FragColor=vec4(col,1.);
+}`;
+function sh(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));return s;}
+const prog=gl.createProgram();
+gl.attachShader(prog,sh(gl.VERTEX_SHADER,VS));gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS));
+gl.linkProgram(prog);gl.useProgram(prog);
+const buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+const loc=gl.getAttribLocation(prog,'p');gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
+const U={};['tTree','tId','tPar','res','time','wave','night','amb','outTop','outBot'].forEach(n=>U[n]=gl.getUniformLocation(prog,n));
+gl.uniform1i(U.tTree,0);gl.uniform1i(U.tId,1);gl.uniform1i(U.tPar,2);
+
+function frame(){
+  updateParams(false);
+  const d=nowDate();
+  const secs=d.getSeconds()+d.getMilliseconds()/1000;
+  const wave=FAST?-1:secs/3.2-0.05; // 0秒から約3.5秒で枝先まで
+  const lumS=nowSky?(nowSky.h[0]*.3+nowSky.h[1]*.55+nowSky.h[2]*.15):.6;
+  const night=Math.max(0,Math.min(1,1-lumS*2.2));
+  // 外の空: 今の空の明るさだけを持った灰色
+  const gT=.30+lumS*.42, gB=.40+lumS*.42;
+  gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,treeTex);
+  gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,idTex);
+  gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,parTex);
+  gl.uniform2f(U.res,W,H);gl.uniform1f(U.time,performance.now()/1000);
+  gl.uniform1f(U.wave,wave);gl.uniform1f(U.night,night);gl.uniform1f(U.amb,1-night*.45);
+  gl.uniform3f(U.outTop,gT*.97,gT*.99,gT*1.02);gl.uniform3f(U.outBot,gB*.98,gB,gB*1.01);
+  gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+  requestAnimationFrame(frame);
+}
+
+function daySeed(){const d=new Date();return (d.getFullYear()*1000+dayOfYear(d))*2654435761>>>0;}
+seed=Q.get('seed')?(+Q.get('seed')>>>0):daySeed();
+build();
+let rt=0;window.addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(build,300);});
+if(window.APKit)APKit.init({canvas:cv,gifName:'time-tree',clockFormat:'spec',dock:true,autoHide:true,fullscreenButton:false,
+  buttons:[{label:'✦',name:'mutate',onClick:function(){seed=(seed*1664525+1013904223)>>>0;build();
+    APKit.toast&&APKit.toast('別の木を生やした');}}]});
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
