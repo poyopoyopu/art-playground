@@ -5,6 +5,7 @@
      輪(穴のあいたフリルの花)は奥行きに等間隔で並ぶので、奥の輪はゆっくり小さく、手前に来るほど急に大きく速くなって横を通り過ぎる。
      トンネルはゆっくり曲がりくねり(奥の光の位置が動く)、奥ほど紫にかすむ。周りの花・ツル・丸いぼけは無し(おっちゃん「不要」)。
      トンネルの奥ほど深い紫にかすみ、輪はずっと奥まで続く(奥の輪は軽い描き方で最大24輪まで重ねる)。真ん中に光の円や大きな穴を残さない(おっちゃん「穴？をもっと工夫して」「気に食わないな」「円と違和感ありすぎ」)。
+     変化(おっちゃん「質感はちょっといい」「あとは変化かなー」): 約14輪ごとの区間で花の形(花びらの数・尖り・フリルの深さ・ねじれ・トンネルの太さ)が変わり、境目は数輪かけてなめらかに移る。進む速さは40秒周期で0.4倍〜1.6倍に緩急がつき、突き進む時は輪の縁と肩が強く輝く(おっちゃん「私好みで」→虹色・現実離れした美しさ・迫力・数分で変化が見える方向)。
      時計: 毎分0秒にいちばん奥にあった輪から先が新しい色の組み合わせになり、その色がだんだん手前へやってくる。
      描き方: 画面の1点ごとに、その点を覆う輪を手前から奥へ最大24輪(手前9輪は細かく、奥は軽く)だけ調べて重ねる(輪の穴から奥の輪が見える)。
      奥の小さな輪は細部を消してちらつかせない。約0.95秒に1輪ぶん進む(SPL)。花びらの質感はベルベット(おっちゃん選択。光の粒は既存の粒子作品と似るのでやめた)。てかりは無く、正面を向いた所は深く沈んだ色、ひだの肩や縁など斜めに寝た所ほど毛足が光を拾ってやわらかく明るい。細かい毛足のムラを花びらに貼り付けて描く。カメラはゆっくり左右に傾く。
@@ -40,7 +41,7 @@ var FAST=Q.get('fast')==='1', SHOWFPS=Q.get('fps')!=='0';
 var VS='attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}';
 var FS=[
 'precision highp float;',
-'uniform vec2 uRes;uniform float uPx,uT,uFz,uK,uHueK,uSpin,uJB,uPh1,uPh2;uniform vec3 uPalA,uPalB;',
+'uniform vec2 uRes;uniform float uPx,uT,uFz,uK,uHueK,uSpin,uJB,uPh1,uPh2;uniform vec3 uPalA,uPalB;uniform float uSurge;',
 'const float TAU=6.2831853;',
 'const float D=0.34;',      // 輪と輪の奥行きの間隔
 'const float ZN=0.10;',     // これより手前の輪は通り過ぎた
@@ -53,16 +54,30 @@ var FS=[
 '  vec2 w=CA*vec2(sin(uPh1+z*0.21)-sin(uPh1),cos(uPh2+z*0.15)-cos(uPh2));',
 '  return w/z;',
 '}',
+// 区間(約14輪ごと)で花の形が変わる: 花びらの数・尖り具合・フリルの深さ・ねじれ・トンネルの太さ。区間の境目は数輪かけてなめらかに移る
+'void secP(float k,out float N,out float sharp,out float amp,out float tw,out float wid){',
+'  float sx=k/14.;float s0=floor(sx);float f=smoothstep(.55,1.,fract(sx));',
+'  vec4 A=vec4(h1(s0*3.1+1.),h1(s0*5.7+2.),h1(s0*7.3+3.),h1(s0*9.1+4.));',
+'  vec4 B=vec4(h1(s0*3.1+4.1),h1(s0*5.7+7.7),h1(s0*7.3+10.3),h1(s0*9.1+13.1));',
+'  vec4 P=mix(A,B,f);',
+'  float n0=floor(6.+h1(s0*11.3+5.)*15.),n1=floor(6.+h1(s0*11.3+16.3)*15.);',
+'  N=f<.5?n0:n1;',
+'  sharp=mix(.5,4.,P.x*P.x);',
+'  amp=mix(.05,.2,P.y);',
+'  tw=mix(-.22,.22,P.z);',
+'  wid=mix(.8,1.25,P.w);',
+'}',
 'void ring(float j,float z,vec2 p,out float cov,out vec3 col){',
 '  float k=mod(j+uK,1013.);',
 '  vec2 q=p-ctr(z);float r=length(q);float a=atan(q.y,q.x);',
-'  float N=floor(10.+h1(k)*9.);',
-'  float aa=a+h1(k+7.)*TAU+uSpin+z*0.12;',
+'  float N,sharp,amp,tw,wid;secP(k,N,sharp,amp,tw,wid);',
+'  float aa=a+h1(k+7.)*TAU*.15+k*tw+uSpin+z*0.12;',
 '  float w=uT*0.6;',
 '  float sR=1./z;',                       // この輪の画面上の大きさ
 '  float fine=smoothstep(uPx*25.,uPx*90.,sR);',
-'  float eo=1.+0.09*sin(N*aa+w+k)+0.04*fine*sin(2.*N*aa+1.3*sin(N*aa-w*.5)-w*1.3)+0.015*fine*sin(5.*N*aa+w*2.1+k);',
-'  float ei=.42+.03*sin(N*aa+w+k+.6);',
+'  float pet=2.*pow(.5+.5*cos(N*aa+w+k),sharp)-1.;',
+'  float eo=wid*(1.+amp*pet+0.04*fine*sin(2.*N*aa+1.3*sin(N*aa-w*.5)-w*1.3)+0.015*fine*sin(5.*N*aa+w*2.1+k));',
+'  float ei=wid*(.42+.03*sin(N*aa+w+k+.6));',
 '  float ro=sR*eo,ri=sR*ei;',
 '  float px=uPx*1.5;',
 '  cov=smoothstep(ro+px,ro-px,r)*smoothstep(ri-px,ri+px,r);',
@@ -93,7 +108,7 @@ var FS=[
 '  vec3 deep=c*c*vec3(.28,.2,.36);',                     // 同じ色を濃く沈めた色(黒くしない)
 '  vec3 lite=mix(c,vec3(1.),.25);',                        // 毛足が拾う光は、同じ色を少し白に寄せた色
 '  vec3 v=mix(deep,c*.85,dif*.8);',
-'  v=mix(v,lite*1.3,clamp(sheen*1.+rimT*.45,0.,1.));',
+'  v=mix(v,lite*(1.3+.5*uSurge),clamp(sheen*(1.+.5*uSurge)+rimT*(.45+.4*uSurge),0.,1.));',
 '  col=v*fuzz;',
 '  col*=.5+.5*smoothstep(0.,.3,t);',             // 内側のふちは厚みの陰
 '}',
@@ -101,10 +116,10 @@ var FS=[
 'void ringLite(float j,float z,vec2 p,out float cov,out vec3 col){',
 '  float k=mod(j+uK,1013.);',
 '  vec2 q=p-ctr(z);float r=length(q);float a=atan(q.y,q.x);',
-'  float N=floor(10.+h1(k)*9.);',
-'  float aa=a+h1(k+7.)*TAU+uSpin+z*0.12;',
+'  float N,sharp,amp,tw,wid;secP(k,N,sharp,amp,tw,wid);',
+'  float aa=a+h1(k+7.)*TAU*.15+k*tw+uSpin+z*0.12;',
 '  float sR=1./z;',
-'  float eo=1.+0.09*sin(N*aa+uT*.6+k);float ei=.42;',
+'  float eo=wid*(1.+amp*(2.*pow(.5+.5*cos(N*aa+uT*.6+k),sharp)-1.));float ei=wid*.42;',
 '  float ro=sR*eo,ri=sR*ei;float px=uPx*1.5;',
 '  cov=smoothstep(ro+px,ro-px,r)*smoothstep(ri-px,ri+px,r);',
 '  if(cov<=0.){col=vec3(0.);return;}',
@@ -143,7 +158,7 @@ function sh(t,s){var o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(
 var pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,VS));gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,FS));gl.linkProgram(pr);gl.useProgram(pr);
 var bf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,bf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
 var lp=gl.getAttribLocation(pr,'p');gl.enableVertexAttribArray(lp);gl.vertexAttribPointer(lp,2,gl.FLOAT,false,0,0);
-var U={};['uRes','uPx','uT','uFz','uK','uHueK','uSpin','uJB','uPh1','uPh2','uPalA','uPalB'].forEach(function(n){U[n]=gl.getUniformLocation(pr,n);});
+var U={};['uRes','uPx','uT','uFz','uK','uHueK','uSpin','uJB','uPh1','uPh2','uPalA','uPalB','uSurge'].forEach(function(n){U[n]=gl.getUniformLocation(pr,n);});
 
 // 色の組み合わせ(✦で次へ)
 var PALS=[[0,.33,.67],[0,.67,.33],[.2,.53,.87],[.1,.42,.78],[.55,.22,.88],[.35,.7,.02]];
@@ -170,7 +185,7 @@ function frame(now){
   var s=baseSec+el*(FAST?8:1);
   var m=Math.floor(s/60);
   // カメラはトンネルの奥へ進み続ける(輪の間隔D=0.34をSPL秒で1つ)
-  var camZ=s/SPL*0.34;
+  var camZ=(s+0.6*Math.sin(s*Math.PI*2/40)*40/(Math.PI*2))/SPL*0.34;   // 速さは40秒周期で0.4倍〜1.6倍に緩急がつく
   var K=Math.floor(camZ/0.34);
   var kB=Math.floor((m*60)/SPL)+60;         // この分の0秒にいちばん奥(約60輪先)にあった輪から先が新しい色
   gl.uniform2f(U.uRes,cv.width,cv.height);
@@ -181,6 +196,7 @@ function frame(now){
   gl.uniform1f(U.uHueK,((K*0.085+hueBase)%1+1)%1);
   gl.uniform1f(U.uSpin,el*0.04+0.35*Math.sin(el*0.23));
   gl.uniform1f(U.uJB,kB-K);
+  gl.uniform1f(U.uSurge,Math.pow(0.5+0.5*Math.cos(s*Math.PI*2/40),2));
   gl.uniform1f(U.uPh1,(camZ*0.21)%(Math.PI*2));
   gl.uniform1f(U.uPh2,(camZ*0.15)%(Math.PI*2));
   gl.uniform3fv(U.uPalA,PALS[((m-1+palI)%PALS.length+PALS.length)%PALS.length]);
