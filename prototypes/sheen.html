@@ -57,12 +57,13 @@ var FS_PAT='#version 300 es\nprecision highp float;in vec2 uv;out vec4 o;uniform
 'float fbm(vec3 p){float a=.5,s=0.;for(int i=0;i<6;i++){s+=a*noise(p);p=p*2.03+vec3(17.1,9.3,4.7);a*=.5;}return s;}\n'+
 'void main(){vec2 q=uv*asp;vec3 P=vec3(q*3.,seed);\n'+
 ' vec2 w=vec2(fbm(P),fbm(P+vec3(5.2,1.3,2.8)));vec2 w2=vec2(fbm(P+vec3(w*3.,0.)+vec3(1.7,9.2,.4)),fbm(P+vec3(w*3.,0.)+vec3(8.3,2.8,1.1)));\n'+
-' float h=.5+.9*fbm(P*1.6+vec3(w2*3.6,0.))+.28*fbm(P*7.+vec3(w2*2.,3.));\n'+
+' float a=fbm(P*1.6+vec3(w2*3.6,0.));float b=fbm(P*6.+vec3(w2*2.4,3.));float c=fbm(P*17.+vec3(w*1.5,7.));\n'+
+' float h=.5+1.1*a+.42*b+.16*c;\n'+
 ' o=vec4(clamp(h,0.,1.),0,0,1);}';
 var FS_INIT='#version 300 es\nprecision highp float;in vec2 uv;out vec4 o;void main(){o=vec4(0,0,1,0);}';
 // 流れで運ぶ座標(2組。片方ずつ交代で元に戻し、重ねて見せる=模様がいつまでも細かいまま流れる)
 var FS_MAP='#version 300 es\nprecision highp float;in vec2 uv;out vec4 o;uniform sampler2D S,M;uniform vec2 res;uniform float dt;uniform vec2 rst;\n'+
-'void main(){vec2 v=texture(S,uv).rg;vec4 m=texture(M,uv-dt*v/res);if(rst.x>.5)m.xy=uv;if(rst.y>.5)m.zw=uv;o=m;}';
+'void main(){vec2 v=texture(S,uv).rg;vec2 q=uv-dt*v/res;vec4 m=texture(M,q);if(q.x<0.||q.y<0.||q.x>1.||q.y>1.)m=vec4(q,q);if(rst.x>.5)m.xy=uv;if(rst.y>.5)m.zw=uv;o=m;}';
 // 1ステップ: 力→流れ→運ぶ。状態 = (流れx, 流れy, 膜の厚さ, 石けんの濃さ)。流れの単位は 格子/秒
 var FS_SIM='#version 300 es\nprecision highp float;in vec2 uv;out vec4 o;\n'+
 'uniform sampler2D S;uniform vec2 res;uniform float dt,time,evap;uniform vec4 inj[6];uniform int ninj;\n'+NOISE+'\n'+
@@ -76,7 +77,7 @@ var FS_SIM='#version 300 es\nprecision highp float;in vec2 uv;out vec4 o;\n'+
 // 水面のゆるい渦(流れ関数の回転=縮まない流れ)。石けんの縁では強まる(縁が指のように乱れる)
 ' float e=.6;vec2 curl=vec2(pot(x+vec2(0,e),time)-pot(x-vec2(0,e),time),-(pot(x+vec2(e,0),time)-pot(x-vec2(e,0),time)))/(2.*e);\n'+
 ' float edge=clamp(length(gc)*6.,0.,1.);\n'+
-' vec2 F=-110.*gc-gp+curl*(260.+2600.*edge);\n'+
+' vec2 F=-110.*gc-gp+curl*(220.+900.*edge);\n'+
 ' vec2 v=mix(s.rg,.25*(L.rg+R.rg+U.rg+D.rg),.3)*exp(-2.2*dt)+F*dt;\n'+
 ' float sp=length(v);if(sp>70.)v*=70./sp;\n'+
 ' vec2 b=min(min(x,res-x)/10.,vec2(1.));v*=b.x*b.y;\n'+
@@ -110,12 +111,14 @@ var FS_DRAW='#version 300 es\nprecision highp float;in vec2 uv;out vec4 o;\n'+
 // 空の照り返し(上が明るい灰青。光源は左上)
 ' vec2 sp=p+n*.25;vec2 cen=vec2(.3,1.)*scr/m;\n'+
 ' float sky=.62+.18*uv.y-.12*length(uv-.5)+.22*exp(-dot(sp-cen,sp-cen)*1.2);\n'+
-' vec3 water=vec3(.40,.47,.62)*sky;\n'+
-' float d=(.6*min(h,1.)+.25*min(max(h-1.,0.),2.))*(.40+.62*pat);vec3 fc=film(d);float lum=dot(fc,vec3(.3,.5,.2));fc=mix(vec3(lum),fc,1.9);\n'+
-' vec3 oil=water*(.35+1.15*fc);\n'+
-' float cov=smoothstep(.12,.45,h);vec3 col=mix(water*(1.-.25*smoothstep(.0,.04,h)),oil,cov);\n'+
+' vec3 water=vec3(.36,.41,.52)*sky;\n'+
+' float d=(sqrt(min(h,1.))+.5*min(max(h-1.,0.),2.))*(.12+.2*pat);vec3 fc=film(d);\n'+
+' float lum=dot(fc,vec3(.3,.5,.2));fc=mix(vec3(lum),fc,1.12);fc=max(fc,0.);\n'+
+// 油膜の上は暗い水面に、干渉で強め合った色だけが光る(弱め合う所は沈む)
+' vec3 oil=vec3(.035,.045,.08)+pow(fc,vec3(1.35))*(.55+.75*sky)*.95;\n'+
+' float cov=smoothstep(.2,.42,h);vec3 col=mix(water,oil,cov);\n'+
 ' col+=vec3(.9,.95,1.)*pow(max(n.x*-.5+n.y*.6,0.),2.)*.35;\n'+
-' col*=1.-.25*pow(length(uv-.5)*1.3,2.);\n'+
+' col*=1.-.25*pow(length(uv-.5)*1.3,2.);col=col/(1.+.55*col)*1.25;\n'+
 ' o=vec4(pow(max(col,0.),vec3(.95)),1.);}';
 
 function sh(type,src){var s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));return s;}
@@ -134,7 +137,7 @@ function mkTex(w,h,lo){var t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
   var f=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,f);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);return [t,f];}
-var seed=Math.random()*100,mtex=[],mfbo=[],mcur=0,pat=null,PW=0,PH=0,mapT=0,MAPP=16;
+var seed=Math.random()*100,mtex=[],mfbo=[],mcur=0,pat=null,PW=0,PH=0,mapT=0,MAPP=12;
 function bakePattern(){
   gl.bindFramebuffer(gl.FRAMEBUFFER,pat[1]);gl.viewport(0,0,PW,PH);gl.useProgram(pPat.p);
   gl.uniform2f(pPat.u.asp,SW/Math.min(SW,SH),SH/Math.min(SW,SH));gl.uniform1f(pPat.u.seed,seed);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);}
@@ -152,7 +155,8 @@ function setupGrid(){
   if(nw===SW&&nh===SH)return;
   SW=nw;SH=nh;
   tex=[];fbo=[];mtex=[];mfbo=[];for(var i=0;i<2;i++){var a=mkTex(SW,SH);tex.push(a[0]);fbo.push(a[1]);a=mkTex(SW,SH);mtex.push(a[0]);mfbo.push(a[1]);}cur=0;mcur=0;
-  var sc=1400/Math.max(SW,SH);PW=Math.round(SW*sc);PH=Math.round(SH*sc);pat=mkTex(PW,PH,true);pour();}
+  var sc=1400/Math.max(SW,SH);PW=Math.round(SW*sc);PH=Math.round(SH*sc);pat=mkTex(PW,PH,true);
+  gl.bindTexture(gl.TEXTURE_2D,pat[0]);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.MIRRORED_REPEAT);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.MIRRORED_REPEAT);pour();}
 
 // ---------- 画面 ----------
 var qscale=1,W=0,H=0,MG=.07;   // 格子は画面より一回り大きく取る(端の乱れを見せない)
@@ -225,7 +229,7 @@ function draw(){
   gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tex[cur]);gl.uniform1i(pDraw.u.S,0);
   gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,mtex[mcur]);gl.uniform1i(pDraw.u.M,1);
   gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,pat[0]);gl.uniform1i(pDraw.u.PT,2);gl.activeTexture(gl.TEXTURE0);
-  var ph=(mapT%MAPP)/MAPP;gl.uniform1f(pDraw.u.fade,ph<.5?1-ph*2:ph*2-1);   // 元に戻したばかりの組は見せない(A は ph=0、B は ph=.5 で戻る)
+  var ph=(mapT%MAPP)/MAPP;var fb=ph<.2?1:ph<.3?1-(ph-.2)/.1:ph<.7?0:ph<.8?(ph-.7)/.1:1;fb=fb*fb*(3-2*fb);gl.uniform1f(pDraw.u.fade,fb);   // Bの重み。Aはph=0、Bはph=.5で元に戻すので、戻した直後の組は見せない。見せるのは長くても約10秒伸ばした模様まで
   gl.uniform1f(pDraw.u.marg,MG);gl.uniform2f(pDraw.u.res,SW,SH);gl.uniform2f(pDraw.u.scr,innerWidth,innerHeight);gl.uniform1f(pDraw.u.time,simTime);
   var a=new Float32Array(24),n=0;
   for(var i=0;i<rips.length;i++){var r=rips[i];if(r.age>9)continue;a[n*4]=r.x;a[n*4+1]=r.y;a[n*4+2]=r.age;a[n*4+3]=r.amp;n++;}
