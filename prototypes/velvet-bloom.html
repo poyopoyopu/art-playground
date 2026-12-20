@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<!-- VELVET BLOOM — クロちゃん(Claude)作の試作。2026/12/20 おっちゃん依頼。
+     ENDLESS BLOOM(prototypes/endless-bloom.html)が DROSTE RAIN・DEEP HOURS と似てしまったので(おっちゃん「似た作品あるよなー」→「1」)、
+     トンネルをやめ、気に入ってもらえた玉虫ベルベットの質感を主役にした別の作品にした。
+     世界の法則: 花はつぼみに閉じるたび、別の花になってひらく。
+     時計: 30秒ごと(毎分0秒と30秒)に花はつぼみへ閉じ、花びらの数・尖り・フリルの深さ・ねじれの違う別の花としてひらき直す。
+     ひらいている間も、花びらは呼吸するようにゆっくり開閉し、層ごとに少しずつねじれる。毎分0秒には色の組み合わせも変わる。
+     描き方: 画面いっぱいの花を、内側の層から外側の層へ重ねる(内側の層が上)。花びらの層は12枚、真ん中は種の並ぶ花芯。
+     質感: 玉虫のベルベット。てかりは無く、正面を向いた所は同じ色を濃く沈めた色、ひだの肩や縁など斜めに寝た所ほど毛足が光を拾い、
+     その光は隣の色にずれる(見る角度で色が変わる生地のように)。ひだの谷は深い陰、花びらの先ほど明るく、薄い縁は光を透かす。
+     円や丸いぼけは背景に入れない。✦=色の組み合わせを次へ。確認用: ?fast=1 で8倍速、?fps=0 でfps表示を消す。
+     WebGL1・音なし・Wake Lock・録画用にpreserveDrawingBuffer -->
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>VELVET BLOOM — つぼみに閉じるたび、別の花になってひらく</title>
+<script src="../ap-kit.js"></script>
+<style>
+html,body{margin:0;height:100%;background:#07040f;overflow:hidden}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#hint{position:fixed;left:0;right:0;bottom:22%;text-align:center;color:rgba(240,230,255,.85);font:13px/1.8 -apple-system,"Hiragino Sans",sans-serif;letter-spacing:.08em;pointer-events:none;opacity:0;transition:opacity 1.4s;text-shadow:0 0 10px rgba(0,0,0,.9)}
+#hint.on{opacity:1}
+#time{position:fixed;left:max(5vw,env(safe-area-inset-left));bottom:calc(max(3.4vh,env(safe-area-inset-bottom)) + 14px);color:#f0e8ff;opacity:.35;font:500 11px/1 ui-monospace,"SF Mono",Menlo,monospace;letter-spacing:.32em;font-variant-numeric:tabular-nums;pointer-events:none}
+#fps{position:fixed;right:max(4vw,env(safe-area-inset-right));top:calc(env(safe-area-inset-top) + 10px);color:#fff;opacity:.5;font:500 11px/1 ui-monospace,"SF Mono",Menlo,monospace;pointer-events:none}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="time"></div>
+<div id="fps"></div>
+<div id="hint"></div>
+<script>
+(function(){
+var cv=document.getElementById('c');
+var gl=cv.getContext('webgl',{antialias:false,preserveDrawingBuffer:true,alpha:false});
+var Q=new URLSearchParams(location.search);
+var FAST=Q.get('fast')==='1', SHOWFPS=Q.get('fps')!=='0';
+
+var VS='attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}';
+var FS=[
+'precision highp float;',
+'uniform vec2 uRes;uniform float uPx,uT,uHue,uOpen,uTw,uN,uSharp,uAmp,uSeed;uniform vec3 uPal;',
+'const float TAU=6.2831853;const int L=12;',
+'vec3 gPal;',
+'float h1(float n){return fract(sin(mod(n,1013.)*127.13+311.7)*43758.5453);}',
+'vec3 pal(float t){return 0.5+0.5*cos(TAU*(t+uPal));}',
+// 層l(0=いちばん内側)。花びらの形と玉虫ベルベットの色
+'void layer(float l,vec2 p,out float cov,out vec3 col){',
+'  float fromOut=float(L-1)-l;',
+// 外側の層から先にひらく。閉じるとつぼみのように内へ寄る
+'  float o=clamp(uOpen*1.5-fromOut/float(L)*.5,0.,1.);o=o*o*(3.-2.*o);',
+'  float R=1.12*pow(.8,fromOut)*mix(.18+.8*pow(.8,l*.3),1.,o);',
+'  float r=length(p),a=atan(p.y,p.x);',
+'  float N=uN;',
+'  float aa=a+(mod(l,2.)*.5)*TAU/N+uTw*l*(.4+.6*(1.-o))+uT*.03*(1.+l*.05)+h1(uSeed+l)*.15;',
+'  float w=uT*.5+l;',
+'  float sharp=uSharp,amp=uAmp*(.6+.4*o);',
+'  float pet=2.*pow(max(.5+.5*cos(N*aa+.4*sin(w)),1e-4),sharp)-1.;',
+'  float fine=smoothstep(uPx*25.,uPx*90.,R);',
+'  float eo=1.+amp*pet+.04*fine*sin(2.*N*aa+1.3*sin(N*aa-w*.5)-w*1.3)+.015*fine*sin(5.*N*aa+w*2.1);',
+'  float ei=.3;',
+'  float ro=R*eo,ri=R*ei;float px=uPx*1.5;',
+'  cov=smoothstep(ro+px,ro-px,r)*smoothstep(ri-px,ri+px,r);',
+'  if(cov<=0.){col=vec3(0.);return;}',
+'  float t=clamp((r-ri)/(ro-ri),0.,1.);',
+'  float det=smoothstep(uPx*30.,uPx*110.,R);',
+'  float fold=.5+.5*cos(N*aa+3.*t);',
+// ひだの傾き(式で直接)。花びらが反り返るほど(ひらくほど)肩が立つ
+'  float A=N*aa+3.*t,g=.3+.7*t,sA=sin(A),cA=cos(A);',
+'  float B=2.*N*aa+5.*t+1.3*sin(N*aa),sB=sin(B),cB=cos(B);',
+'  float ha=-.55*sA*g+.18*cB*t*(2.+1.3*cos(N*aa));',
+'  float ht=-.55*sA*3.*g+.55*cA*.7+.18*(cB*5.*t+sB)+.6*(t-.5)*o;',
+'  vec3 nr=normalize(vec3(-ha*1.3,-ht*.45,1.));',
+'  vec3 Lt=normalize(vec3(.35,-.55,.75));',
+'  float dif=.5+.5*dot(nr,Lt);',
+'  float sheen=pow(clamp((1.-nr.z)*1.6,1e-4,1.),1.4);',
+'  float rimT=smoothstep(.82,1.,t);',
+'  vec2 fc=vec2(aa*N*26.,t*90.);vec2 fi=floor(fc);',
+'  float fz=fract(sin(dot(fi+l*7.,vec2(12.99,78.23)))*43758.5);',
+'  float fuzz=1.+(fz-.5)*.1*det;',
+'  float hue=uHue+l*.07+.22*t+.06*sin(N*aa);',
+'  vec3 c=pal(hue),sh=pal(hue+.13);',
+'  vec3 deep=c*c*vec3(.28,.2,.36);',
+'  vec3 lite=mix(sh,vec3(1.),.3);',
+'  vec3 v=mix(deep,c*.9,dif*.85);',
+'  v*=.45+.55*smoothstep(0.,.65,fold);',
+'  v*=.5+.65*t;',
+'  v=mix(v,lite*1.35,clamp(sheen*1.05,0.,1.));',
+'  vec3 glowC=pal(hue+.5)*.5+c*.5+.15;',
+'  v+=glowC*pow(max(rimT,1e-4),1.5)*(.55+.45*fold)*.8;',
+'  col=v*fuzz*(.45+.55*smoothstep(0.,.3,t));',
+'}',
+// 花芯: 種がひまわりのように2方向のらせんに並ぶ、ベルベットの小さな粒
+'vec3 core(vec2 p,float rc){',
+'  float r=length(p),a=atan(p.y,p.x);float u=r/rc;',
+'  float lr=log(max(u,.02));',
+'  float s1=cos(a*21.+lr*26.-uT*.2),s2=cos(a*34.-lr*42.+uT*.15);',
+'  float b=(.5+.5*s1)*(.5+.5*s2);',
+'  vec3 c=pal(uHue+.55+u*.2);',
+'  vec3 v=mix(c*c*.25,mix(pal(uHue+.68),vec3(1.),.3)*1.2,pow(max(b,1e-4),1.5));',
+'  return v*(.55+.6*u)*smoothstep(1.05,.9,u)+vec3(1.,.9,.7)*exp(-u*u*30.)*.25;',
+'}',
+'void main(){',
+'  vec2 p=(gl_FragCoord.xy-.5*uRes)/uRes.x;',
+'  vec3 bg=pal(uHue+.6)*.05+vec3(.02,.01,.04);',
+'  vec3 acc=vec3(0.);float al=0.;',
+'  for(int i=0;i<L;i++){',
+'    float cov;vec3 c;layer(float(i),p,cov,c);',
+'    float aI=cov*(1.-al);acc+=c*aI;al+=aI;',
+'    if(al>.985)break;',
+'  }',
+'  float o=clamp(uOpen*1.5-float(L-1)/float(L)*.5,0.,1.);',
+'  float rc=1.12*pow(.8,float(L-1))*mix(.18,1.,o*o*(3.-2.*o))*.32;',
+'  float inC=smoothstep(rc*1.05,rc*.95,length(p));',
+'  vec3 col=acc+(1.-al)*mix(bg,core(p,rc),inC);',
+'  col*=1.-.35*smoothstep(.55,1.25,length(p*vec2(1.,.8)));',
+'  gl_FragColor=vec4(col,1.);',
+'}'
+].join('\n');
+
+function sh(t,s){var o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(o));return o;}
+var pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,VS));gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,FS));gl.linkProgram(pr);gl.useProgram(pr);
+var bf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,bf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+var lp=gl.getAttribLocation(pr,'p');gl.enableVertexAttribArray(lp);gl.vertexAttribPointer(lp,2,gl.FLOAT,false,0,0);
+var U={};['uRes','uPx','uT','uHue','uOpen','uTw','uN','uSharp','uAmp','uSeed','uPal'].forEach(function(n){U[n]=gl.getUniformLocation(pr,n);});
+
+// 色の組み合わせ(毎分0秒に次へ。✦でも次へ)
+var PALS=[[0,.33,.67],[0,.67,.33],[.2,.53,.87],[.1,.42,.78],[.55,.22,.88],[.35,.7,.02]];
+var palI=0;
+
+var scale=Math.min(window.devicePixelRatio||1,1.5),minScale=0.85;
+function resize(){var w=Math.round(innerWidth*scale),h=Math.round(innerHeight*scale);if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;}gl.viewport(0,0,cv.width,cv.height);}
+addEventListener('resize',resize);resize();
+
+var t0=performance.now(),base=new Date();
+var baseSec=base.getHours()*3600+base.getMinutes()*60+base.getSeconds()+base.getMilliseconds()/1000;
+var timeEl=document.getElementById('time'),fpsEl=document.getElementById('fps');
+var acc=0,cnt=0,last=performance.now(),fpsAcc=0,fpsN=0,fpsT=last;
+function rnd(i){var x=Math.sin(i*12.9898+78.233)*43758.5453;return x-Math.floor(x);}
+function ss(x){x=Math.min(Math.max(x,0),1);return x*x*(3-2*x);}
+// 花の型: 30秒ごとの番号から決まる(花びらの数・尖り・フリルの深さ・ねじれ)
+function flower(id){return {N:Math.floor(5+rnd(id*3.1)*14),sharp:0.5+3.5*Math.pow(rnd(id*5.7),2),amp:0.06+0.16*rnd(id*7.3),tw:(rnd(id*9.1)-.5)*0.5};}
+
+function frame(now){
+  var dt=(now-last)/1000;last=now;var el=(now-t0)/1000;
+  if(dt<0.5&&el>2.5){acc+=dt;cnt++;}
+  if(cnt>=60){if(acc/cnt>1/45&&scale>minScale){scale=Math.max(minScale,scale*0.85);resize();}acc=0;cnt=0;}
+  fpsAcc+=dt;fpsN++;if(now-fpsT>500){var f=fpsN/fpsAcc;fpsAcc=0;fpsN=0;fpsT=now;if(SHOWFPS)fpsEl.textContent=Math.round(f)+' fps';}
+
+  var s=baseSec+el*(FAST?8:1);
+  var id=Math.floor(s/30),ph=s-id*30;        // 30秒ごとに別の花
+  var m=Math.floor(s/60);
+  // ひらき具合: 30秒の終わりの4秒で閉じてつぼみに、始めの5秒でひらく。ひらいている間はゆっくり呼吸する
+  var open;
+  if(ph<5)open=ss(ph/5);
+  else if(ph>26)open=1-ss((ph-26)/4);
+  else open=1;
+  open*= (0.86+0.14*Math.cos((ph-5)/21*Math.PI*2*1.5));
+  // つぼみの間に次の花へ切り替わる(閉じきった瞬間に型が入れ替わるので、継ぎ目は見えない)
+  var F=flower(id);
+  gl.uniform2f(U.uRes,cv.width,cv.height);
+  gl.uniform1f(U.uPx,1/cv.width);
+  gl.uniform1f(U.uT,el);
+  gl.uniform1f(U.uHue,((id*0.17)%1+el*0.004)%1);
+  gl.uniform1f(U.uOpen,open);
+  gl.uniform1f(U.uTw,F.tw+0.12*Math.sin(s*0.2));
+  gl.uniform1f(U.uN,F.N);
+  gl.uniform1f(U.uSharp,F.sharp);
+  gl.uniform1f(U.uAmp,F.amp);
+  gl.uniform1f(U.uSeed,id%997);
+  gl.uniform3fv(U.uPal,PALS[((m+palI)%PALS.length+PALS.length)%PALS.length]);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+  var d=new Date();timeEl.textContent=('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+var hintEl=document.getElementById('hint');
+function showHint(h,ms){hintEl.innerHTML=h;hintEl.classList.add('on');setTimeout(function(){hintEl.classList.remove('on');},ms);}
+
+var wl=null;
+function wake(){if(navigator.wakeLock&&!wl&&document.visibilityState==='visible')navigator.wakeLock.request('screen').then(function(l){wl=l;l.addEventListener('release',function(){wl=null;});}).catch(function(){});}
+document.addEventListener('visibilitychange',wake);addEventListener('pointerdown',wake);wake();
+
+APKit.init({
+  canvas:cv, gifName:'velvet-bloom-loop', clockFormat:'spec',
+  dock:true, autoHide:true, fullscreenButton:false,
+  buttons:[
+    {label:'✦',name:'mutate',onClick:function(){palI=(palI+1)%PALS.length;}}   // 色の組み合わせを次へ
+  ]
+});
+showHint('つぼみに閉じるたび、別の花になってひらく<br><br>30秒ごとに、次の花へ',8000);
+})();
+</script>
+</body>
+</html>
