@@ -6,7 +6,9 @@
      流れは (1)石けんの濃い所から薄い所へ押す力(表面張力の差=マランゴニの力) (2)油膜が薄い所へ広がろうとする力 (3)水面のゆるい渦 で決まる。
      膜も石けんも流れに運ばれ、流れが広がる所では薄く、集まる所では厚くなる。石けんは一定の速さで消えていく。
      色は厚さから光の干渉で計算する(400〜670nmの10の波長で、膜の表と裏で反射した光が強め合うか弱め合うかを足し合わせる)。乱数で色は決めない。 -->
-<!-- 時計: 毎分00秒に1滴。穴は最初の数秒で大きく開き、石けんが消えるにつれて閉じ、次の00秒の少し前に膜が戻りきる(穴の大きさ=その分の残り時間)。
+<!-- 見た目(2026/12/21 作り直し・おっちゃん「私の好みによせよ」→本格版): 暗いスタジオの黒い鏡の水面を斜め上から見下ろす。水面は光の板を映し、膜のむらと波紋で照り返しが揺れる。
+     滴は上から落ちてきて(透明・屈折)、着水で柱としぶきが立つ。奥はぼけて闇に沈む。
+     時計: 毎分00秒に1滴(00秒に着水)。穴は最初の数秒で大きく開き、石けんが消えるにつれて閉じ、次の00秒の少し前に膜が戻りきる(穴の大きさ=その分の残り時間)。
      触ると: なぞった所の膜を指で引きずる(つまようじでかき回すように)。軽く叩くと、そこに小さな一滴。
      ✦=油を注ぎ直す(膜の厚さの模様が変わる)。↻=水面を静める(石けんを消して流れを止める)。
      確認用: ?fast=1 で15秒ごとに1滴(物理は4倍速)。WebGL2・音なし・Wake Lock・録画用にpreserveDrawingBuffer -->
@@ -17,7 +19,7 @@
 <title>SHEEN — 油膜は押しのけられ、渦を巻いて戻ってくる</title>
 <script src="../ap-kit.js"></script>
 <style>
-html,body{margin:0;height:100%;background:#1c2433;overflow:hidden;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+html,body{margin:0;height:100%;background:#05060a;overflow:hidden;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
 #hint{position:fixed;left:0;right:0;bottom:22%;text-align:center;color:rgba(255,255,255,.88);font:13px/1.8 -apple-system,"Hiragino Sans",sans-serif;letter-spacing:.08em;pointer-events:none;opacity:0;transition:opacity 1.4s;text-shadow:0 0 10px #000,0 0 4px #000}
 #hint.on{opacity:1}
@@ -86,7 +88,7 @@ var FS_SIM='#version 300 es\nprecision highp float;in vec2 uv;out vec4 o;\n'+
 ' float h=a.b*k;float c=a.a*k;\n'+
 ' float lap=L.b+R.b+U.b+D.b-4.*s.b;h+=dt*.35*lap;\n'+
 ' h+=dt*.08*(1.-h)*smoothstep(.3,.7,h);\n'+
-' float hn=max(max(L.b,R.b),max(U.b,D.b));h+=dt*3.*max(min(hn,.9)-h,0.)*exp(-8.*s.a)*smoothstep(.2,.6,hn);\n'+
+' float hn=max(max(L.b,R.b),max(U.b,D.b));h+=dt*1.8*max(min(hn,.9)-h,0.)*exp(-8.*s.a)*smoothstep(.2,.6,hn);\n'+
 ' c+=dt*.6*(L.a+R.a+U.a+D.a-4.*s.a);c=max(c-dt*(evap+.05*c),0.);\n'+
 ' for(int i=0;i<6;i++){if(i>=ninj)break;vec2 d=x-inj[i].xy;float r2=dot(d,d)/(inj[i].z*inj[i].z);\n'+
 '  float g=exp(-r2);c+=inj[i].w*dt*g;v+=normalize(d+1e-4)*inj[i].w*dt*1.4*exp(-r2*.5)*sqrt(r2);}\n'+
@@ -96,30 +98,73 @@ var FS_SIM='#version 300 es\nprecision highp float;in vec2 uv;out vec4 o;\n'+
 var FS_STIR='#version 300 es\nprecision highp float;in vec2 uv;out vec4 o;uniform sampler2D S;uniform vec2 res;uniform vec4 st;uniform float rad;\n'+
 'void main(){vec4 s=texture(S,uv);vec2 d=uv*res-st.xy;float w=exp(-dot(d,d)/(rad*rad));s.rg=mix(s.rg,st.zw,w*.85);o=s;}';
 
-// 描く: 厚さ→干渉の色。水面の照り返しと、滴の波紋の傾きを足す
+// 描く: 斜め上から見下ろす黒い鏡の水面。照り返し・油膜の干渉色・落ちてくる滴としぶき
+// 世界の座標: 水面は y=0、奥が +z。カメラは真上ではなく斜め上から見下ろす
 var FS_DRAW='#version 300 es\nprecision highp float;in vec2 uv;out vec4 o;\n'+
-'uniform sampler2D S,M,PT;uniform vec2 res,scr;uniform vec4 rip[6];uniform int nrip;uniform float time,fade,marg;\n'+
+'uniform sampler2D S,M,PT;uniform vec2 scr;uniform vec4 gbox;uniform vec3 cam,cf,cu,cr;uniform float tanH,fade,time;\n'+
+'uniform vec4 rip[6];uniform int nrip;uniform vec4 fall;uniform vec4 spl;\n'+
 'float g(float l,float m,float s){float x=(l-m)/s;return exp(-.5*x*x);}\n'+
 'vec3 film(float d){vec3 acc=vec3(0),nr=vec3(0);for(int i=0;i<10;i++){float l=.40+.03*float(i);\n'+
 ' vec3 m=vec3(g(l,.600,.042)+.22*g(l,.445,.02),g(l,.548,.042),g(l,.452,.03));float I=.5-.5*cos(12.566*1.46*d/l);acc+=I*m;nr+=m;}return acc/nr;}\n'+
-'float wave(vec2 p){float hh=0.;for(int i=0;i<6;i++){if(i>=nrip)break;vec4 r=rip[i];float d=length(p-r.xy);float f=r.z*.55;\n'+
-' float x=f-d;if(x<0.)continue;hh+=r.w*sin(x*42.)*exp(-x*7.)*exp(-r.z*.55)/(1.+d*6.);}return hh;}\n'+
-'void main(){float m=min(scr.x,scr.y);vec2 p=uv*scr/m;\n'+
-' float e=.003;vec2 n=vec2(wave(p+vec2(e,0))-wave(p-vec2(e,0)),wave(p+vec2(0,e))-wave(p-vec2(0,e)))/(2.*e);\n'+
-' vec2 tuv=marg+(uv+n*.004)*(1.-2.*marg);vec4 s=texture(S,tuv);float h=s.b;vec4 mm=texture(M,tuv);\n'+
-' float pat=mix(texture(PT,mm.xy).r,texture(PT,mm.zw+vec2(.37,.21)).r,fade);\n'+
-// 空の照り返し(上が明るい灰青。光源は左上)
-' vec2 sp=p+n*.25;vec2 cen=vec2(.3,1.)*scr/m;\n'+
-' float sky=.62+.18*uv.y-.12*length(uv-.5)+.22*exp(-dot(sp-cen,sp-cen)*1.2);\n'+
-' vec3 water=vec3(.36,.41,.52)*sky;\n'+
-' float d=(sqrt(min(h,1.))+.5*min(max(h-1.,0.),2.))*(.12+.2*pat);vec3 fc=film(d);\n'+
-' float lum=dot(fc,vec3(.3,.5,.2));fc=mix(vec3(lum),fc,1.12);fc=max(fc,0.);\n'+
-// 油膜の上は暗い水面に、干渉で強め合った色だけが光る(弱め合う所は沈む)
-' vec3 oil=vec3(.035,.045,.08)+pow(fc,vec3(1.35))*(.55+.75*sky)*.95;\n'+
-' float cov=smoothstep(.2,.42,h);vec3 col=mix(water,oil,cov);\n'+
-' col+=vec3(.9,.95,1.)*pow(max(n.x*-.5+n.y*.6,0.),2.)*.35;\n'+
-' col*=1.-.25*pow(length(uv-.5)*1.3,2.);col=col/(1.+.55*col)*1.25;\n'+
-' o=vec4(pow(max(col,0.),vec3(.95)),1.);}';
+// まわりの光(暗いスタジオに、横長の光の板が2枚と縦長が1枚)。水面はこれを映す
+'vec3 env(vec3 r){float el=asin(clamp(r.y,-1.,1.)),az=atan(r.x,r.z);\n'+
+' vec3 c=mix(vec3(.010,.012,.022),vec3(.05,.055,.085),smoothstep(-.1,1.2,el));\n'+
+' c+=vec3(1.,.96,.9)*40.*smoothstep(.012,0.,abs(el-.72)-.035)*smoothstep(.75,.45,abs(az));\n'+
+' c+=vec3(.85,.9,1.)*30.*smoothstep(.012,0.,abs(el-1.12)-.03)*smoothstep(.6,.35,abs(az-.15));\n'+
+' c+=vec3(.9,.92,1.)*20.*smoothstep(.012,0.,abs(az+.95)-.04)*smoothstep(.35,.1,abs(el-.62));\n'+
+' c+=vec3(.75,.8,1.)*4.*smoothstep(.0,.25,el-.55)*smoothstep(1.25,.95,el)*smoothstep(1.,.4,abs(az));\n'+
+' return c;}\n'+
+// 波紋と、着水の窪み(高さの場。形は描かず、光の当たり方=面の向きにだけ効かせる)
+'float wave(vec2 p){float hh=0.;for(int i=0;i<6;i++){if(i>=nrip)break;vec4 r=rip[i];float d=length(p-r.xy);float f=r.z*.32;\n'+
+' float x=f-d;if(x>0.)hh+=r.w*sin(x*150.)*exp(-x*14.)*exp(-r.z*.7)/(1.+d*10.);\n'+
+' hh-=r.w*2.2*exp(-d*d/(.0025+r.z*.004))*exp(-r.z*9.);}return hh;}\n'+
+'vec2 gridUV(vec2 xz){return (xz-gbox.xy)/gbox.zw;}\n'+
+// 水面の色: 点 p(水面上) を視線 rd で見たとき
+'vec3 surf(vec3 p,vec3 rd,float blur){\n'+
+' vec2 xz=p.xz;float e=.0025;\n'+
+' vec2 gw=vec2(wave(xz+vec2(e,0))-wave(xz-vec2(e,0)),wave(xz+vec2(0,e))-wave(xz-vec2(0,e)))/(2.*e);\n'+
+' vec2 tuv=gridUV(xz+gw*.02);vec4 s=texture(S,tuv);float h=s.b;vec4 mm=texture(M,tuv);\n'+
+' float pa=texture(PT,mm.xy,blur).r,pb=texture(PT,mm.zw+vec2(.37,.21),blur).r;float pat=mix(pa,pb,fade);\n'+
+// 膜のむらで面がわずかに波打つ(照り返しが膜の筋に沿って走る)
+' float q=.004;float px1=mix(texture(PT,mm.xy+vec2(q,0),blur).r,texture(PT,mm.zw+vec2(.37+q,.21),blur).r,fade);float pz1=mix(texture(PT,mm.xy+vec2(0,q),blur).r,texture(PT,mm.zw+vec2(.37,.21+q),blur).r,fade);\n'+
+' float cov=smoothstep(.2,.42,h);\n'+
+' vec3 n=normalize(vec3(-gw.x-(px1-pat)*.3*cov,1.,-gw.y-(pz1-pat)*.3*cov));\n'+
+' vec3 r=reflect(rd,n);vec3 E=env(r);float ct=max(dot(-rd,n),0.);float F=.035+.965*pow(1.-ct,5.);\n'+
+' float d=(sqrt(min(h,1.))+.45*min(max(h-1.,0.),2.))*(.14+.56*pat);vec3 fc=film(d);float lum=dot(fc,vec3(.3,.5,.2));fc=max(mix(vec3(lum),fc,2.),0.);\n'+
+' vec3 col=F*E*1.4*(1.-.85*cov);\n'+
+' col+=cov*pow(fc,vec3(1.8))*(.16+.2*E);\n'+
+' return col;}\n'+
+// しぶき(落ちてくる滴・跳ね上がる柱・ちぎれた粒)の形
+'float sdS(vec3 p,vec3 c,float r){return length(p-c)-r;}\n'+
+'float sdCap(vec3 p,vec3 a,vec3 b,float r){vec3 pa=p-a,ba=b-a;float h=clamp(dot(pa,ba)/dot(ba,ba),0.,1.);return length(pa-ba*h)-r;}\n'+
+'float smin(float a,float b,float k){float h=clamp(.5+.5*(b-a)/k,0.,1.);return mix(b,a,h)-k*h*(1.-h);}\n'+
+'float splash(vec3 p){float d=1e5;\n'+
+' if(fall.w>0.)d=sdS(p,fall.xyz,fall.w);\n'+
+' float a=spl.z,R=spl.w;if(R>0.&&a<1.6){vec3 c=vec3(spl.x,0.,spl.y);\n'+
+'  float jt=clamp((a-.08)/.75,0.,1.);float jh=R*6.5*sin(jt*3.1416);\n'+
+'  if(jh>.001)d=min(d,sdCap(p,c,c+vec3(0,jh,0),R*.42*(1.-.5*jt)));\n'+
+'  float b=a-.42;if(b>0.){float y=R*6.*1.+R*14.*b-4.9*b*b;if(y>-R)d=smin(d,sdS(p,c+vec3(0,y,0),R*.55),R*.3);}\n'+
+'  if(a<.75){for(int k=0;k<9;k++){float an=float(k)*.698+.3;float sp=R*(9.+3.*sin(float(k)*7.1));vec2 dir=vec2(cos(an),sin(an));\n'+
+'   float y=R*30.*a-4.9*a*a*(1.+.2*sin(float(k)*3.));if(y<-R)continue;d=min(d,sdS(p,c+vec3(dir.x*(R*1.6+sp*a),y,dir.y*(R*1.6+sp*a)),R*.22*(1.-a)));}}\n'+
+' }return d;}\n'+
+'vec3 nrm(vec3 p){vec2 e=vec2(.0008,0);return normalize(vec3(splash(p+e.xyy)-splash(p-e.xyy),splash(p+e.yxy)-splash(p-e.yxy),splash(p+e.yyx)-splash(p-e.yyx)));}\n'+
+'void main(){vec2 sc=(uv*2.-1.);float asp=scr.x/scr.y;\n'+
+' vec3 rd=normalize(cf+sc.y*tanH*cu+sc.x*tanH*asp*cr);\n'+
+' float tp=-cam.y/rd.y;vec3 p=cam+rd*tp;\n'+
+' float dist=tp;float blur=clamp((dist-1.5)*1.6,0.,3.);\n'+   // 奥ほどぼかす(ピントは手前〜中ほど)
+' vec3 col=surf(p,rd,blur);\n'+
+// 落ちてくる滴としぶき(ある時だけ)
+' if(fall.w>0.||(spl.w>0.&&spl.z<1.6)){vec3 c0=fall.w>0.?vec3(fall.x,.0,fall.z):vec3(spl.x,0.,spl.y);float top=fall.w>0.?max(fall.y,.3):.3;\n'+
+'  vec3 bc=c0+vec3(0,top*.5,0);float br=top*.5+.15;vec3 oc=cam-bc;float bb=dot(oc,rd),cc=dot(oc,oc)-br*br,disc=bb*bb-cc;\n'+
+'  if(disc>0.){float t=max(-bb-sqrt(disc),0.),t1=-bb+sqrt(disc);for(int i=0;i<48;i++){vec3 q=cam+rd*t;float dd=splash(q);if(dd<.0004){\n'+
+'    vec3 n=nrm(q);float F=.04+.96*pow(1.-max(dot(-rd,n),0.),5.);vec3 rl=env(reflect(rd,n));\n'+
+'    vec3 rr=refract(rd,n,.75);rr.xz=-rr.xz*.6+rd.xz*.4;rr.y=-abs(rr.y);rr=normalize(rr);vec3 qp=q+rr*(-q.y/min(rr.y,-.05));\n'+
+'    vec3 tr=surf(vec3(qp.x,0.,qp.z),rr,1.)*1.1+vec3(.01,.012,.02);\n'+
+'    col=mix(tr,rl,F)+rl*.08;break;}t+=max(dd,.0006);if(t>t1)break;}}}\n'+
+// 奥は闇に沈む・四隅を少し落とす
+' col*=mix(1.,.35,smoothstep(1.8,3.4,dist));col*=1.-.22*dot(sc*.7,sc*.7);\n'+
+' col=col/(1.+col);col=pow(col,vec3(.85));\n'+
+' o=vec4(col,1.);}';
 
 function sh(type,src){var s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));return s;}
 function prog(fs){var p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,VS));gl.attachShader(p,sh(gl.FRAGMENT_SHADER,fs));gl.bindAttribLocation(p,0,'p');gl.linkProgram(p);
@@ -130,8 +175,14 @@ try{pPat=prog(FS_PAT);pMap=prog(FS_MAP);pInit=prog(FS_INIT);pSim=prog(FS_SIM);pS
 var vb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,vb);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
 gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
 
+// ---------- カメラ(斜め上から見下ろす) ----------
+var CAMH=1.6,PITCH=58*Math.PI/180,TANH=Math.tan(24*Math.PI/180);
+var CF=[0,-Math.sin(PITCH),Math.cos(PITCH)],CU=[0,Math.cos(PITCH),Math.sin(PITCH)],CR=[1,0,0];
+function ray(sx,sy){var a=innerWidth/innerHeight,d=[0,0,0];for(var i=0;i<3;i++)d[i]=CF[i]+sy*TANH*CU[i]+sx*TANH*a*CR[i];return d;}
+function hitPlane(sx,sy){var d=ray(sx,sy);if(d[1]>-.02)d[1]=-.02;var t=CAMH/-d[1];return [d[0]*t,d[2]*t];}   // 画面(-1..1)→水面の(x,z)
+
 // ---------- 格子(水面) ----------
-var SW=0,SH=0,tex=[],fbo=[],cur=0;
+var SW=0,SH=0,tex=[],fbo=[],cur=0,GB=[0,0,1,1];   // GB = 格子が覆う水面の範囲(xmin,zmin,幅,奥行き)
 function mkTex(w,h,lo){var t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
   if(lo)gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);else gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,w,h,0,gl.RGBA,gl.HALF_FLOAT,null);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
@@ -140,69 +191,74 @@ function mkTex(w,h,lo){var t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
 var seed=Math.random()*100,mtex=[],mfbo=[],mcur=0,pat=null,PW=0,PH=0,mapT=0,MAPP=12;
 function bakePattern(){
   gl.bindFramebuffer(gl.FRAMEBUFFER,pat[1]);gl.viewport(0,0,PW,PH);gl.useProgram(pPat.p);
-  gl.uniform2f(pPat.u.asp,SW/Math.min(SW,SH),SH/Math.min(SW,SH));gl.uniform1f(pPat.u.seed,seed);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);}
+  gl.uniform2f(pPat.u.asp,GB[2]*.75,GB[3]*.75);gl.uniform1f(pPat.u.seed,seed);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+  gl.bindTexture(gl.TEXTURE_2D,pat[0]);gl.generateMipmap(gl.TEXTURE_2D);}
 function resetMap(){gl.useProgram(pMap.p);for(var k=0;k<2;k++){gl.bindFramebuffer(gl.FRAMEBUFFER,mfbo[k]);gl.viewport(0,0,SW,SH);
   gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tex[cur]);gl.uniform1i(pMap.u.S,0);
   gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,mtex[1-k]);gl.uniform1i(pMap.u.M,1);
-  gl.uniform2f(pMap.u.res,SW,SH);gl.uniform1f(pMap.u.dt,0);gl.uniform2f(pMap.u.rst,1,1);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);}mapT=0;}
+  gl.uniform2f(pMap.u.res,SW,SH);gl.uniform1f(pMap.u.dt,0);gl.uniform2f(pMap.u.rst,1,1);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);}mapT=0;gl.activeTexture(gl.TEXTURE0);}
 function pour(){   // 水面を静めて、油を注ぎ直す
   gl.bindFramebuffer(gl.FRAMEBUFFER,fbo[cur]);gl.viewport(0,0,SW,SH);gl.useProgram(pInit.p);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
   bakePattern();resetMap();}
 function setupGrid(){
-  var w=innerWidth,h=innerHeight,short=250,ar=w/h;
-  var nw=ar<1?short:Math.round(short*ar),nh=ar<1?Math.round(short/ar):short;
-  nw=Math.min(nw,520);nh=Math.min(nh,520);
+  // 見えている水面(画面の四隅から水面へ下ろした範囲)を、少し広めに覆う
+  var c=[hitPlane(-1,-1),hitPlane(1,-1),hitPlane(-1,1),hitPlane(1,1)];
+  var x0=Math.min(c[0][0],c[2][0]),x1=Math.max(c[1][0],c[3][0]),z0=Math.min(c[0][1],c[1][1]),z1=Math.max(c[2][1],c[3][1]);
+  var mx=(x1-x0)*.08,mz=(z1-z0)*.08;x0-=mx;x1+=mx;z0-=mz;z1+=mz;
+  var cell=Math.sqrt((x1-x0)*(z1-z0)/125000);
+  var nw=Math.round((x1-x0)/cell),nh=Math.round((z1-z0)/cell);
   if(nw===SW&&nh===SH)return;
-  SW=nw;SH=nh;
+  SW=nw;SH=nh;GB=[x0,z0,x1-x0,z1-z0];
   tex=[];fbo=[];mtex=[];mfbo=[];for(var i=0;i<2;i++){var a=mkTex(SW,SH);tex.push(a[0]);fbo.push(a[1]);a=mkTex(SW,SH);mtex.push(a[0]);mfbo.push(a[1]);}cur=0;mcur=0;
-  var sc=1400/Math.max(SW,SH);PW=Math.round(SW*sc);PH=Math.round(SH*sc);pat=mkTex(PW,PH,true);
-  gl.bindTexture(gl.TEXTURE_2D,pat[0]);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.MIRRORED_REPEAT);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.MIRRORED_REPEAT);pour();}
+  var sc=1600/Math.max(SW,SH);PW=Math.round(SW*sc);PH=Math.round(SH*sc);pat=mkTex(PW,PH,true);
+  gl.bindTexture(gl.TEXTURE_2D,pat[0]);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.MIRRORED_REPEAT);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.MIRRORED_REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);pour();}
+function toCell(x,z){return [(x-GB[0])/GB[2]*SW,(z-GB[1])/GB[3]*SH];}
 
 // ---------- 画面 ----------
-var qscale=1,W=0,H=0,MG=.07;   // 格子は画面より一回り大きく取る(端の乱れを見せない)
-function gx(u){return (MG+u*(1-2*MG))*SW;}function gy(u){return (MG+u*(1-2*MG))*SH;}
+var qscale=1,W=0,H=0;
 function resize(){var dpr=Math.min(devicePixelRatio||1,2)*qscale;W=Math.round(innerWidth*dpr);H=Math.round(innerHeight*dpr);cv.width=W;cv.height=H;setupGrid();}
 var needRes=true;addEventListener('resize',function(){needRes=true;});
 
 // ---------- 滴 ----------
-var inj=[],rips=[];       // inj: 石けんを注いでいる最中の滴 {x,y,r,rate,t}、rips: 波紋 {x,y(画面の比),age,amp}
-function drop(ux,uy,size){   // ux,uy = 0..1(画面)
-  var big=size>=.6;
-  inj.push({x:gx(ux),y:gy(uy),r:(big?14:6)*Math.sqrt(size),rate:big?360:130,t:big?.6:.3});
-  var m=Math.min(innerWidth,innerHeight);
-  rips.push({x:ux*innerWidth/m,y:uy*innerHeight/m,age:0,amp:big?.012:.006});
-  if(rips.length>6)rips.shift();if(inj.length>6)inj.shift();}
+// 滴は上から落ちてきて(約0.55秒)、着水した瞬間に石けんが広がり始め、波紋としぶきが立つ
+var inj=[],rips=[],falls=[],spl={x:0,z:0,age:9,R:0};
+var FALLT=.55,DROPR=.032;
+function land(f){
+  var big=f.size>=.6,c=toCell(f.x,f.z),sc=SW/(GB[2]/1.25*230);   // 石けんの量は格子の細かさにそろえる
+  inj.push({x:c[0],y:c[1],r:(big?14:6)*Math.sqrt(f.size)*Math.max(.7,Math.min(1.4,sc)),rate:big?90:60,t:big?.6:.3});
+  rips.push({x:f.x,y:f.z,age:0,amp:(big?.006:.0035)});if(rips.length>6)rips.shift();if(inj.length>6)inj.shift();
+  spl={x:f.x,z:f.z,age:0,R:DROPR*(big?1:.7)};}
+function release(x,z,size){falls.push({x:x,z:z,size:size,t:0});}
 function rnd(k){var x=Math.sin(k*91.7+12.3)*43758.5453;return x-Math.floor(x);}
-function minuteDrop(key){   // 毎分の1滴: 落ちる位置は分ごとに決まる(真ん中寄り)
-  drop(.5+(rnd(key)-.5)*.34,.5+(rnd(key+.37)-.5)*.30,1);}
+function minuteDrop(key){   // 毎分の1滴: 落ちる位置は分ごとに決まる(画面の真ん中あたり)
+  var p=hitPlane((rnd(key)-.5)*.5,(rnd(key+.37)-.5)*.4-.05);release(p[0],p[1],1);}
 
 // ---------- 時間 ----------
 var tBase=Date.now(),pBase=performance.now();
-function periodKey(){return Math.floor((FAST?(performance.now()-pBase):Date.now())/PERIOD);}
+function periodKey(){return Math.floor((FAST?(performance.now()-pBase):Date.now()+FALLT*1000)/PERIOD);}   // 00秒ちょうどに着水するよう、少し前に手を離す
 var lastKey=null;
-// 石けんが消える速さ: 毎分の1滴の石けんが、次の00秒の少し前に消えきる速さ
 var EVAP=.05;   // 石けんが消える速さ(一定の分+濃さに比例する分)。毎分の1滴の穴が次の00秒の少し前に閉じるように合わせた
 
 // ---------- 指 ----------
 var ptr=null,stirQ=[];
-function toGrid(e){return {x:gx(e.clientX/innerWidth),y:gy(1-e.clientY/innerHeight)};}
+function evW(e){return hitPlane(e.clientX/innerWidth*2-1,1-e.clientY/innerHeight*2);}
 cv.addEventListener('pointerdown',function(e){if(window.APKit&&APKit.isUI&&APKit.isUI(e.clientX,e.clientY))return;
-  var g=toGrid(e);ptr={id:e.pointerId,x:g.x,y:g.y,t:performance.now(),sx:e.clientX,sy:e.clientY,moved:0};});
-cv.addEventListener('pointermove',function(e){if(!ptr||e.pointerId!==ptr.id)return;var g=toGrid(e);
+  var w=evW(e),g=toCell(w[0],w[1]);ptr={id:e.pointerId,x:g[0],y:g[1],t:performance.now(),sx:e.clientX,sy:e.clientY,moved:0};});
+cv.addEventListener('pointermove',function(e){if(!ptr||e.pointerId!==ptr.id)return;var w=evW(e),g=toCell(w[0],w[1]);
   var now=performance.now(),dtp=Math.max(.008,(now-ptr.t)/1000);
-  var vx=(g.x-ptr.x)/dtp,vy=(g.y-ptr.y)/dtp,s=Math.hypot(vx,vy);if(s>160){vx*=160/s;vy*=160/s;}
+  var vx=(g[0]-ptr.x)/dtp,vy=(g[1]-ptr.y)/dtp,s=Math.hypot(vx,vy);if(s>160){vx*=160/s;vy*=160/s;}
   ptr.moved+=Math.hypot(e.clientX-ptr.sx,e.clientY-ptr.sy);ptr.sx=e.clientX;ptr.sy=e.clientY;
-  if(ptr.moved>10)stirQ.push({x:g.x,y:g.y,vx:vx,vy:vy});
-  ptr.x=g.x;ptr.y=g.y;ptr.t=now;});
+  if(ptr.moved>10)stirQ.push({x:g[0],y:g[1],vx:vx,vy:vy});
+  ptr.x=g[0];ptr.y=g[1];ptr.t=now;});
 function up(e){if(!ptr||e.pointerId!==ptr.id)return;
-  if(ptr.moved<=10)drop(e.clientX/innerWidth,1-e.clientY/innerHeight,.35);
+  if(ptr.moved<=10){var w=evW(e);release(w[0],w[1],.4);}
   ptr=null;}
 cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',function(){ptr=null;});
 
 // ---------- 1ステップ ----------
 var simTime=Math.random()*500;
 function step(dt){
-  // 指でなぞった分
   for(var i=0;i<stirQ.length;i++){var s=stirQ[i];
     gl.bindFramebuffer(gl.FRAMEBUFFER,fbo[1-cur]);gl.viewport(0,0,SW,SH);gl.useProgram(pStir.p);
     gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tex[cur]);gl.uniform1i(pStir.u.S,0);
@@ -229,19 +285,26 @@ function draw(){
   gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tex[cur]);gl.uniform1i(pDraw.u.S,0);
   gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,mtex[mcur]);gl.uniform1i(pDraw.u.M,1);
   gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,pat[0]);gl.uniform1i(pDraw.u.PT,2);gl.activeTexture(gl.TEXTURE0);
-  var ph=(mapT%MAPP)/MAPP;var fb=ph<.2?1:ph<.3?1-(ph-.2)/.1:ph<.7?0:ph<.8?(ph-.7)/.1:1;fb=fb*fb*(3-2*fb);gl.uniform1f(pDraw.u.fade,fb);   // Bの重み。Aはph=0、Bはph=.5で元に戻すので、戻した直後の組は見せない。見せるのは長くても約10秒伸ばした模様まで
-  gl.uniform1f(pDraw.u.marg,MG);gl.uniform2f(pDraw.u.res,SW,SH);gl.uniform2f(pDraw.u.scr,innerWidth,innerHeight);gl.uniform1f(pDraw.u.time,simTime);
+  var ph=(mapT%MAPP)/MAPP;
+  var fb=ph<.2?1:ph<.3?1-(ph-.2)/.1:ph<.7?0:ph<.8?(ph-.7)/.1:1;fb=fb*fb*(3-2*fb);gl.uniform1f(pDraw.u.fade,fb);   // Bの重み。Aはph=0、Bはph=.5で元に戻すので、戻した直後の組は見せない
+  gl.uniform2f(pDraw.u.scr,innerWidth,innerHeight);gl.uniform4f(pDraw.u.gbox,GB[0],GB[1],GB[2],GB[3]);
+  gl.uniform3f(pDraw.u.cam,0,CAMH,0);gl.uniform3fv(pDraw.u.cf,CF);gl.uniform3fv(pDraw.u.cu,CU);gl.uniform3fv(pDraw.u.cr,CR);gl.uniform1f(pDraw.u.tanH,TANH);gl.uniform1f(pDraw.u.time,simTime);
   var a=new Float32Array(24),n=0;
-  for(var i=0;i<rips.length;i++){var r=rips[i];if(r.age>9)continue;a[n*4]=r.x;a[n*4+1]=r.y;a[n*4+2]=r.age;a[n*4+3]=r.amp;n++;}
+  for(var i=0;i<rips.length;i++){var r=rips[i];if(r.age>8)continue;a[n*4]=r.x;a[n*4+1]=r.y;a[n*4+2]=r.age;a[n*4+3]=r.amp;n++;}
   gl.uniform4fv(pDraw.u.rip,a);gl.uniform1i(pDraw.u.nrip,n);
+  var f=falls.length?falls[0]:null;   // 落ちている最中の滴(いちばん古いもの)
+  if(f){var k=f.t/FALLT;gl.uniform4f(pDraw.u.fall,f.x,1.25*(1-k*k)+DROPR,f.z,DROPR*(f.size>=.6?1:.7));}else gl.uniform4f(pDraw.u.fall,0,0,0,0);
+  gl.uniform4f(pDraw.u.spl,spl.x,spl.z,spl.age,spl.R);
   gl.drawArrays(gl.TRIANGLE_STRIP,0,4);}
 
 // 毎分の1滴を確かめて、物理を進める
 function advance(dt){
   var k=periodKey();if(k!==lastKey&&!(window.__sheen&&__sheen.manual)){lastKey=k;minuteDrop(k);}
-  var sdt=dt*TS,nsub=Math.max(2,Math.ceil(sdt/.012));
-  for(var i=0;i<nsub;i++)step(sdt/nsub);
-  for(i=0;i<rips.length;i++)rips[i].age+=sdt;}
+  var sdt=dt*TS;
+  for(var i=falls.length-1;i>=0;i--){falls[i].t+=sdt;if(falls[i].t>=FALLT){land(falls[i]);falls.splice(i,1);}}
+  var nsub=Math.max(2,Math.ceil(sdt/.012));
+  for(i=0;i<nsub;i++)step(sdt/nsub);
+  for(i=0;i<rips.length;i++)rips[i].age+=sdt;spl.age+=sdt;}
 
 var last=0,frames=0,acc=0;
 function frame(now){
@@ -249,7 +312,7 @@ function frame(now){
   var dt=Math.min(.05,(now-last)/1000);last=now;
   if(needRes){resize();needRes=false;}
   advance(dt);draw();
-  frames++;acc+=dt;if(frames===90){if(acc/90>.022&&qscale>.55){qscale*=.85;needRes=true;}frames=0;acc=0;}
+  frames++;acc+=dt;if(frames===90){if(acc/90>.022&&qscale>.5){qscale*=.85;needRes=true;}frames=0;acc=0;}
   requestAnimationFrame(frame);}
 
 // ---------- 画面を消さない ----------
@@ -261,29 +324,24 @@ wake();document.addEventListener('visibilitychange',wake);addEventListener('poin
 resize();needRes=false;
 // 開いた瞬間が分の途中なら、その分の残り時間に合わせた小さめの1滴から始める(ここで物理を早回しすると重いので、しない)
 (function(){var into=((FAST?0:Date.now())%PERIOD)/1000;lastKey=periodKey();
-  if(!FAST&&into<45){var k=lastKey;drop(.5+(rnd(k)-.5)*.34,.5+(rnd(k+.37)-.5)*.30,Math.max(.35,1-into/50));}})();
+  if(!FAST&&into<45){var k=lastKey;var p=hitPlane((rnd(k)-.5)*.5,(rnd(k+.37)-.5)*.4-.05);release(p[0],p[1],Math.max(.6,1-into/50));}})();
 requestAnimationFrame(function(n){last=n;frame(n);});
 
 // 確認用(画面には出ない)
-window.__sheen={paused:false,advance:function(sec){var n=Math.round(sec*30);for(var i=0;i<n;i++)advance(1/30);draw();},
-  drop:function(x,y,s){drop(x,y,s||1);},draw:draw,manual:false,fresh:function(){inj=[];rips=[];pour();minuteDrop(7);},
+window.__sheen={paused:false,manual:false,advance:function(sec){var n=Math.round(sec*30);for(var i=0;i<n;i++)advance(1/30);draw();},
+  fresh:function(){inj=[];rips=[];falls=[];pour();minuteDrop(7);},draw:draw,
   hole:function(){var px=new Float32Array(SW*SH*4);gl.bindFramebuffer(gl.FRAMEBUFFER,fbo[cur]);gl.readPixels(0,0,SW,SH,gl.RGBA,gl.FLOAT,px);
-    var holes=0,c=0,hs=0;for(var i=0;i<SW*SH;i++){if(px[i*4+2]<.15)holes++;c=Math.max(c,px[i*4+3]);hs+=px[i*4+2];}return {hole:holes/(SW*SH),cmax:c,hmean:hs/(SW*SH)};}};
+    var holes=0,c=0,hs=0;for(var i=0;i<SW*SH;i++){if(px[i*4+2]<.15)holes++;c=Math.max(c,px[i*4+3]);hs+=px[i*4+2];}return {hole:holes/(SW*SH),cmax:c,grid:[SW,SH]};}};
 
 APKit.init({
   canvas:cv, gifName:'sheen-loop', clockFormat:'spec',
   dock:true, autoHide:true, fullscreenButton:false,
   buttons:[
-    {label:'✦',name:'mutate',onClick:function(){seed=Math.random()*100;inj=[];
-      // 油を注ぎ直す: 石けんと流れはそのまま、膜の厚さの模様だけ新しくする
-      var px=new Float32Array(SW*SH*4);gl.bindFramebuffer(gl.FRAMEBUFFER,fbo[cur]);gl.readPixels(0,0,SW,SH,gl.RGBA,gl.FLOAT,px);
-      pour();var nw=new Float32Array(SW*SH*4);gl.readPixels(0,0,SW,SH,gl.RGBA,gl.FLOAT,nw);
-      for(var i=0;i<SW*SH;i++){nw[i*4]=px[i*4];nw[i*4+1]=px[i*4+1];nw[i*4+3]=px[i*4+3];if(px[i*4+3]>.05)nw[i*4+2]=px[i*4+2];}
-      gl.bindTexture(gl.TEXTURE_2D,tex[cur]);gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,SW,SH,gl.RGBA,gl.FLOAT,nw);}},
-    {label:'↻',name:'reset',onClick:function(){inj=[];rips=[];pour();}}   // 水面を静める(石けんも流れも消える)
+    {label:'✦',name:'mutate',onClick:function(){seed=Math.random()*100;bakePattern();}},   // 油を注ぎ直す(膜の厚さのむらだけ新しく。穴と流れはそのまま)
+    {label:'↻',name:'reset',onClick:function(){inj=[];rips=[];falls=[];spl.R=0;pour();}}   // 水面を静める(石けんも流れも消える)
   ]
 });
-showHint('水面に浮いた油の膜は、厚さで色が変わる<br>毎分00秒に石けんが一滴。膜は押しのけられ、<br>石けんが消えるにつれて渦を巻いて戻ってくる<br><br>なぞると膜を引きずる / 軽く叩くと小さな一滴',9000);
+showHint('黒い水面に浮いた油の膜は、厚さで色が変わる<br>毎分00秒に石けんが一滴。膜は押しのけられ、<br>石けんが消えるにつれて渦を巻いて戻ってくる<br><br>なぞると膜を引きずる / 軽く叩くと小さな一滴',9000);
 })();
 </script>
 </body>
