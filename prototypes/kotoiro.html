@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<!-- KOTOIRO — クロちゃん(Claude)作の試作。2026/12/21 おっちゃん依頼(chibi-asr=逆瀬川さんのブラウザ内日本語音声認識の使い道。案B「言葉で配色が変わる」)。「美しくね」。
+     位置づけ: 遊び。本編(art-v13x)には入れない。実機で見てから本編入りを判断する。
+     世界の法則: 声は色になる。話し終えた言葉が、光の絹の上を波紋になって広がり、その言葉の色に染め替えていく。
+     色の決め方: ①話し終えた確定結果のカタカナ読みを辞書で引く(ゆうやけ・うみ・あか・にじ…)。2語拾えたら「深い色=1語目、光=2語目」で混ざる。
+                 ②辞書に無い言葉は、読みの文字そのものから作る(行→色相、母音→明るさと鮮やかさ、語の長さ→色の広がり)。同じ言葉は必ず同じ色になる。
+                 誤認識も欠点にしない(間違えた言葉の色になるだけ)。途中テキストは使わない(確定した結果だけ)。
+     描き方: 3段の自己相似なドメインワープ(流れの流れの流れ)で絹のひだを作り、ひだの向きから光沢を付ける。声の大きさで流れが速くなり、中心がほのかに光る。
+     マイクのボタンを押した時だけ約30MBのモデルをHugging Faceから取得(初回のみ。2回目以降はブラウザのキャッシュ)。認識はWeb Workerで動かし、絵は止まらない。
+     重さ: 普通(全画面シェーダ1枚。45fpsを切ったら解像度を下げる)。マイクなしでも✦で色を巡れる。
+     確認用: ?say=ユウヤケ,ウミ,アカ (数秒おきに言葉を再現。マイク・モデル不要) / ?fps=0 で数値の表示を消す。
+     実機で見る点: 30MBの待ち時間・マイク許可・iPhone Safariでの動作・再訪時の再ダウンロード有無(画面上部の小さな数値に出る)。 -->
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#070718">
+<title>KOTOIRO — 声が色になる</title>
+<script src="../ap-kit.js"></script>
+<style>
+html,body{margin:0;height:100%;background:#070718;overflow:hidden}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+:root{--ui:rgba(255,255,255,.92)}
+#word{position:fixed;left:0;right:0;top:36%;text-align:center;pointer-events:none;color:#fff;opacity:0;
+  font:300 clamp(40px,12vw,84px)/1.2 "Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif;letter-spacing:.16em;padding-left:.16em;
+  text-shadow:0 0 28px var(--glow,rgba(255,255,255,.7)),0 0 80px var(--glow,rgba(255,255,255,.5));filter:blur(14px);transform:scale(1.06);
+  transition:opacity 1.1s ease,filter 1.4s ease,transform 1.8s cubic-bezier(.2,.7,.2,1)}
+#word.on{opacity:.95;filter:blur(0);transform:scale(1)}
+#word small{display:block;margin-top:.5em;font:400 clamp(11px,3.2vw,15px)/1 -apple-system,"Hiragino Sans",sans-serif;letter-spacing:.34em;padding-left:.34em;opacity:.6}
+#start{position:fixed;left:50%;bottom:calc(max(13vh,env(safe-area-inset-bottom) + 90px));transform:translateX(-50%);
+  display:flex;flex-direction:column;align-items:center;gap:10px;border:0;margin:0;padding:15px 30px 14px;cursor:pointer;color:var(--ui);
+  font:500 16px/1 -apple-system,"Hiragino Sans",sans-serif;letter-spacing:.18em;border-radius:999px;white-space:nowrap;text-shadow:0 1px 10px rgba(0,0,0,.45);-webkit-tap-highlight-color:transparent;
+  background:linear-gradient(180deg,rgba(255,255,255,.2),rgba(255,255,255,.07));
+  -webkit-backdrop-filter:blur(18px) saturate(1.4);backdrop-filter:blur(18px) saturate(1.4);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.45),inset 0 0 0 1px rgba(255,255,255,.18),0 10px 40px rgba(0,0,0,.35),0 0 60px var(--glow,rgba(160,190,255,.25));
+  transition:opacity .9s ease,transform .9s ease,box-shadow 1.4s ease}
+#start span{font-size:11px;font-weight:400;letter-spacing:.14em;opacity:.7}
+#start.off{opacity:0;pointer-events:none;transform:translateX(-50%) translateY(16px)}
+#bar{position:relative;width:150px;height:2px;border-radius:2px;background:rgba(255,255,255,.2);overflow:hidden;display:none}
+#bar i{position:absolute;left:0;top:0;bottom:0;width:0;background:#fff;box-shadow:0 0 10px #fff}
+#start.load #bar{display:block}
+#start.load span{display:none}
+#tip{position:fixed;left:0;right:0;bottom:calc(max(13vh,env(safe-area-inset-bottom) + 90px));text-align:center;color:var(--ui);pointer-events:none;opacity:0;
+  font:400 13px/2 -apple-system,"Hiragino Sans",sans-serif;letter-spacing:.2em;text-shadow:0 0 14px rgba(0,0,0,.45);transition:opacity 1.2s ease}
+#tip.on{opacity:.85}
+#stat{position:fixed;left:0;right:0;top:calc(env(safe-area-inset-top) + 10px);text-align:center;color:#fff;opacity:.4;pointer-events:none;
+  font:500 10.5px/1.4 ui-monospace,"SF Mono",Menlo,monospace;letter-spacing:.04em;text-shadow:0 0 8px rgba(0,0,0,.5)}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="word"></div>
+<button id="start" type="button" aria-label="声で遊ぶ">声で色を変える<div id="bar"><i></i></div><span>初回だけ 約30MB を読み込みます</span></button>
+<div id="tip"></div>
+<div id="stat"></div>
+<script>
+(function(){
+"use strict";
+var Q=new URLSearchParams(location.search);
+var SHOWSTAT=Q.get('fps')!=='0';
+var cv=document.getElementById('c');
+var gl=cv.getContext('webgl',{antialias:false,preserveDrawingBuffer:true,alpha:false});
+var elWord=document.getElementById('word'), elStart=document.getElementById('start'), elTip=document.getElementById('tip'), elStat=document.getElementById('stat');
+var elBar=elStart.querySelector('#bar i'), elSub=elStart.querySelector('span');
+
+/* ============================ 色 ============================ */
+function hex(h){h=h.replace('#','');return[parseInt(h.substr(0,2),16)/255,parseInt(h.substr(2,2),16)/255,parseInt(h.substr(4,2),16)/255];}
+function pal(a){return a.map(hex);}
+// 辞書。keys=カタカナの読み(「ー」は除いて比べる)。stops=深い色→光の4色。iri=虹の薄膜の強さ
+var DICT=[
+ {n:'ゆうやけ',k:['ユウヤケ','ユヤケ','ユウヒ','ユウガタ','ユウゾラ'],c:['#1b1038','#7a1f5c','#f0603a','#ffd08a']},
+ {n:'あさやけ',k:['アサヤケ','アサヒ','アサ'],c:['#1c1440','#e0759b','#ffc98a','#fff6dc']},
+ {n:'うみ',k:['ウミ','カイガン','ナミ','ブルーラグーン','オーシャン','シー'],c:['#031a3a','#0a5c8f','#1fb5c4','#d6fff2']},
+ {n:'そら',k:['ソラ','アオゾラ','スカイ'],c:['#0b3a8a','#3b8cf0','#9fd4ff','#ffffff']},
+ {n:'あか',k:['アカ','レッド','クレナイ','ベニ'],c:['#1a0308','#7d0c1f','#e0243a','#ffb59a']},
+ {n:'あお',k:['アオ','ブルー','コン'],c:['#050b3a','#1a3fd1','#4aa0ff','#d4ecff']},
+ {n:'きいろ',k:['キイロ','イエロー','ヤマブキ'],c:['#2a1c02','#a86a00','#ffc61a','#fff6b8']},
+ {n:'みどり',k:['ミドリ','グリーン','ワカバ','モエギ'],c:['#03231a','#0b7a4a','#4fd67a','#e6ffc8']},
+ {n:'むらさき',k:['ムラサキ','パープル','スミレ','フジ'],c:['#14052e','#5b1fa8','#b06bff','#f2d6ff']},
+ {n:'ももいろ',k:['ピンク','モモイロ','モモ'],c:['#2b0a22','#b02a78','#ff6fb0','#ffe0ee']},
+ {n:'だいだい',k:['オレンジ','ダイダイ','ミカン','カキ'],c:['#2a0c02','#b8400a','#ff8a2a','#ffe2a0']},
+ {n:'しろ',k:['シロ','ホワイト','パール','シラ'],c:['#1b2030','#7d8aa6','#dfe6f5','#ffffff']},
+ {n:'くろ',k:['クロ','ブラック','ヤミ','クラヤミ'],c:['#000000','#0b0c14','#262a45','#8a92c4']},
+ {n:'よぞら',k:['ヨゾラ','ヨル','ヨ','ヤカン','ミッドナイト'],c:['#02030f','#0b1a4d','#3b3fa0','#bfd4ff']},
+ {n:'ほし',k:['ホシ','ホシゾラ','ギンガ','アマノガワ','スター','ウチュウ'],c:['#02030f','#1a1f5c','#6d6bd6','#fff2b0']},
+ {n:'つき',k:['ツキ','ツキアカリ','ミカヅキ','マンゲツ','ムーン'],c:['#05070f','#2b3a5c','#a9b8d6','#fff7da']},
+ {n:'たいよう',k:['タイヨウ','ヒノデ','ニチ','サン','ヒザシ'],c:['#2a0600','#c2300a','#ff9a1f','#fff3b0']},
+ {n:'ほのお',k:['ホノオ','ファイア','ヒ','ケイ','ネツ','アツイ'],c:['#1a0200','#b01808','#ff6a00','#ffe28a']},
+ {n:'こおり',k:['コオリ','アイス','ツメタイ','サムイ','レイ'],c:['#02142a','#2c88c4','#9fe4f5','#f4ffff']},
+ {n:'にじ',k:['ニジ','レインボー','ナナイロ'],c:['#1c0a52','#2a6bff','#ff8ad0','#ffe9a0'],iri:.6},
+ {n:'もり',k:['モリ','ハヤシ','キ','ジュモク','フォレスト','シンリン'],c:['#021510','#0a4a2c','#4c8f3a','#d8f5a0']},
+ {n:'さくら',k:['サクラ','ハナ','ハル','ハナビラ','ウメ'],c:['#2a0f1c','#c0577f','#ffa9c4','#fff0f5']},
+ {n:'なつ',k:['ナツ','ヒマワリ','カキゴオリ','サマー'],c:['#032a4a','#0a8fc4','#ffd23a','#fff6c8']},
+ {n:'あき',k:['アキ','モミジ','コウヨウ','ユウアキ'],c:['#220a02','#8a2a06','#e08a1a','#ffe2a8']},
+ {n:'ゆき',k:['ユキ','フユ','ウィンター','セツ'],c:['#0b1424','#5a7ba6','#cfe3f7','#ffffff']},
+ {n:'あめ',k:['アメ','アマ','ウ','シグレ','レイン','ツユ'],c:['#05101c','#1d4560','#5d8fa6','#d3eef2']},
+ {n:'かぜ',k:['カゼ','ウィンド','ソヨカゼ'],c:['#06231f','#1c7a72','#8fe0cf','#f2fff6']},
+ {n:'きん',k:['キン','ゴールド','コガネ','オウゴン'],c:['#1c1204','#8a5a0a','#e8b73a','#fff3c4']},
+ {n:'ぎん',k:['ギン','シルバー','ハガネ'],c:['#0c0e14','#5c6478','#c4cad8','#ffffff']},
+ {n:'ゆめ',k:['ユメ','ドリーム','ネムイ','ネル','オヤスミ'],c:['#1a0e3a','#6a4ad6','#ff9ad6','#c9f6ff'],iri:.7},
+ {n:'オーロラ',k:['オーロラ'],c:['#02101a','#0b7a5a','#4af0b0','#c28bff'],iri:.8},
+ {n:'ひかり',k:['ヒカリ','コウ','カガヤキ','ライト','キラキラ'],c:['#10142a','#6a7ad0','#ffe9a8','#ffffff']},
+ {n:'やま',k:['ヤマ','ヤマミチ','ミネ','フジサン'],c:['#0d1424','#3b4a6b','#8a9bb8','#f4ead6']},
+ {n:'さばく',k:['サバク','スナ','ダイチ','ツチ'],c:['#2a1204','#a8561a','#f0b060','#fff0d0']},
+ {n:'ガラス',k:['ガラス','ミズ','ミズウミ','カワ','ミナモ','スイテキ'],c:['#03121c','#4ab0c8','#cfeffa','#ffffff'],iri:.5},
+ {n:'ちゃいろ',k:['チャイロ','コーヒー','チョコ','チョコレート','ココア'],c:['#140a04','#5a3418','#b07a44','#ffe8c8']},
+ {n:'ねこ',k:['ネコ','ニャー','ニャン','ミケ'],c:['#1a1208','#6b4a2a','#d9a066','#fff0d6']},
+ {n:'オーシャン',k:['シンカイ','ウミノソコ'],c:['#00040f','#04204a','#0a6a9a','#7fe8ff']}
+];
+function norm(s){return String(s||'').replace(/[ー\s、。・]/g,'');}
+var DICTN=[];
+DICT.forEach(function(e,i){ e.p=pal(e.c); e.k.forEach(function(k){ var kn=norm(k); if(kn.length>=2) DICTN.push({k:kn,i:i}); }); });
+DICTN.sort(function(a,b){return b.k.length-a.k.length;});
+
+// 辞書に無い言葉: 読みの文字から色を作る
+var ROWS=['アイウエオ','カキクケコ','サシスセソ','タチツテト','ナニヌネノ','ハヒフヘホ','マミムメモ','ヤ_ユ_ヨ','ラリルレロ','ワ___ヲ'];
+var VOICED={ガ:'カ',ギ:'キ',グ:'ク',ゲ:'ケ',ゴ:'コ',ザ:'サ',ジ:'シ',ズ:'ス',ゼ:'セ',ゾ:'ソ',ダ:'タ',ヂ:'チ',ヅ:'ツ',デ:'テ',ド:'ト',バ:'ハ',ビ:'ヒ',ブ:'フ',ベ:'ヘ',ボ:'ホ',ヴ:'ウ'};
+var SEMI={パ:'ハ',ピ:'ヒ',プ:'フ',ペ:'ヘ',ポ:'ホ'};
+var SMALL={ァ:'ア',ィ:'イ',ゥ:'ウ',ェ:'エ',ォ:'オ',ャ:'ヤ',ュ:'ユ',ョ:'ヨ',ッ:'',ヮ:'ワ',ン:'ウ'};
+var VB=[.05,.035,.0,.015,.04];   // 母音ごとの鮮やかさの加え
+function kanaInfo(ch){
+  var v=0;
+  if(VOICED[ch]){ch=VOICED[ch];v=1;} else if(SEMI[ch]){ch=SEMI[ch];v=2;}
+  if(SMALL.hasOwnProperty(ch)){ch=SMALL[ch]; if(ch==='')return null;}
+  for(var r=0;r<ROWS.length;r++){var j=ROWS[r].indexOf(ch); if(j>=0) return {row:r,vow:j,v:v};}
+  return null;
+}
+function oklch(L,C,h){
+  var a=C*Math.cos(h*Math.PI/180), b=C*Math.sin(h*Math.PI/180);
+  var l_=L+.3963377774*a+.2158037573*b, m_=L-.1055613458*a-.0638541728*b, s_=L-.0894841775*a-1.2914855480*b;
+  var l=l_*l_*l_, m=m_*m_*m_, s=s_*s_*s_;
+  var rgb=[4.0767416621*l-3.3077115913*m+.2309699292*s,-1.2684380046*l+2.6097574011*m-.3413193965*s,-.0041960863*l-.7034186147*m+1.7076147010*s];
+  return rgb.map(function(x){x=Math.max(0,Math.min(1,x));return x<=.0031308?12.92*x:1.055*Math.pow(x,1/2.4)-.055;});
+}
+function hueOf(inf){return (inf.row*36+20+inf.v*14)%360;}
+function wrap180(d){d=((d+180)%360+360)%360-180;return d;}
+function paletteFromKana(kana){
+  var chars=[]; String(kana).split('').forEach(function(c){var i=kanaInfo(c); if(i) chars.push(i);});
+  if(!chars.length) return null;
+  var n=chars.length, H0=hueOf(chars[0]);
+  var Ls=[.2,.43,.69,.93], Cs=[.07,.15,.18,.045], out=[];
+  for(var k=0;k<4;k++){
+    var ci=n>1?Math.round(k*(n-1)/3):0, inf=chars[ci];
+    var spread=Math.min(1,.35+n*.07);                // 長い言葉ほど色が広がる
+    var h=H0+wrap180(hueOf(inf)-H0)*spread*.55+k*7;
+    var s=.8+VB[inf.vow]*5;
+    out.push(oklch(Ls[k],Cs[k]*s,h));
+  }
+  return {p:out,iri:.35};
+}
+// 読み → {p:[4色],iri,from}
+function colorOf(kana){
+  var s=norm(kana), found=[], used=s;
+  for(var i=0;i<DICTN.length&&found.length<3;i++){
+    var at=used.indexOf(DICTN[i].k);
+    if(at>=0){ found.push({at:at,e:DICT[DICTN[i].i]}); used=used.slice(0,at)+new Array(DICTN[i].k.length+1).join('_')+used.slice(at+DICTN[i].k.length); }
+  }
+  if(found.length){
+    found.sort(function(a,b){return a.at-b.at;});
+    var A=found[0].e, B=found[1]?found[1].e:A, C=found[2]?found[2].e:B;
+    var p=found.length===1?A.p:[A.p[0],found.length===3?B.p[1]:A.p[1],found.length===3?C.p[2]:B.p[2],B.p[3]];
+    var iri=Math.max(A.iri||0,B.iri||0,C.iri||0);
+    return {p:p,iri:iri,from:found.map(function(f){return f.e.n;}).join('+')};
+  }
+  var g=paletteFromKana(s); if(g){g.from='読みから'; return g;}
+  return null;
+}
+
+/* ============================ 描画 ============================ */
+var VS='attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}';
+var FS=[
+'precision highp float;',
+'uniform vec2 uRes;uniform float uT,uLevel,uPulse,uWave,uIri,uIriB,uFlow;uniform vec2 uWC;',
+'uniform vec3 uA0,uA1,uA2,uA3,uB0,uB1,uB2,uB3;',
+'const float TAU=6.2831853;',
+'float hash(vec2 p){p=fract(p*vec2(.1031,.1030));p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x);}',
+'float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*f*(f*(f*6.-15.)+10.);',
+'  return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),f.x),f.y);}',
+'float fbm(vec2 p){float a=.5,s=0.;mat2 R=mat2(.8,.6,-.6,.8);for(int i=0;i<4;i++){s+=a*vn(p);p=R*p*2.03+vec2(1.7,9.2);a*=.5;}return s;}',
+'vec3 grad(vec3 a,vec3 b,vec3 c,vec3 d,float x){x=clamp(x,0.,1.)*3.;',
+'  if(x<1.)return mix(a,b,smoothstep(0.,1.,x));if(x<2.)return mix(b,c,smoothstep(1.,2.,x));return mix(c,d,smoothstep(2.,3.,x));}',
+'void main(){',
+'  vec2 p=(gl_FragCoord.xy-.5*uRes)/uRes.y*1.9;',
+'  float t=uT;',
+// 流れの流れの流れ: 3段のドメインワープ(同じ変換を繰り返す)
+'  vec2 q=vec2(fbm(p+vec2(0.,t*.55)),fbm(p+vec2(5.2,1.3)-vec2(t*.45,0.)));',
+'  float amp=2.15+uLevel*1.1;',
+'  vec2 r=vec2(fbm(p+amp*q+vec2(1.7,9.2)+t*.32),fbm(p+amp*q+vec2(8.3,2.8)-t*.27));',
+'  vec2 s=p+amp*r;',
+'  float f=fbm(s);',
+// ひだの向きから光沢を付ける
+'  float e=.014;',
+'  float fx=fbm(s+vec2(e,0.)),fy=fbm(s+vec2(0.,e));',
+'  vec2 g=vec2(fx-f,fy-f)/e;',
+'  vec3 n=normalize(vec3(-g*.42,1.));',
+'  vec3 L=normalize(vec3(-.45,.62,.64));',
+'  float diff=dot(n,L)*.5+.5;',
+'  float spec=pow(max(dot(reflect(-L,n),vec3(0.,0.,1.)),0.),38.);',
+'  float rim=pow(1.-n.z,2.2);',
+// 波紋(染め替えの広がり)
+'  float d=length(p-uWC)+(f-.5)*.9+(r.x-.5)*.5;',
+'  float mk=1.-smoothstep(uWave-.42,uWave+.42,d);',
+'  float edge=exp(-pow((d-uWave)/.16,2.))*step(.01,uWave)*step(uWave,3.3);',
+'  float m=pow(clamp(f*2.2-.6+.22*length(q-.5),0.,1.),1.5);',
+'  vec3 ca=grad(uA0,uA1,uA2,uA3,m),cb=grad(uB0,uB1,uB2,uB3,m);',
+'  vec3 col=mix(ca,cb,mk);',
+'  vec3 hi=mix(uA3,uB3,mk);',
+'  float iri=mix(uIri,uIriB,mk);',
+'  col*=.3+.78*diff*diff+.12*diff;',
+'  col+=hi*spec*.5+hi*rim*.1*m;',
+// 薄膜の虹(にじ・ゆめ・ガラスで強く、普段もほのかに)
+'  vec3 th=.5+.5*cos(TAU*(f*2.2+r.x*.9+vec3(0.,.33,.67)+uT*.02));',
+'  col+=(th-.5)*(.06+iri*.3)*(.35+spec*1.4+rim*1.2);',
+'  col=mix(col,col*(.6+th*.8),iri*.18);',
+// ひだの細い光の筋
+'  float ln=smoothstep(.07,0.,abs(fract(f*9.+r.y*2.)-.5)-.43);',
+'  col+=hi*ln*.035*diff;',
+// 声の気配: 中心のほのかな光、波紋の縁の光
+'  float cen=exp(-dot(p,p)*1.1);',
+'  col+=hi*(uLevel*.34+uPulse*.5)*cen*(.55+.45*f);',
+'  col+=hi*edge*.55*(.4+diff);',
+'  col*=1.-.36*dot(p/1.9,p/1.9)*1.2;',
+'  col=col/(1.+.18*col);',
+'  col+=(hash(gl_FragCoord.xy+fract(uT)*91.7)-.5)/110.;',
+'  gl_FragColor=vec4(col,1.);',
+'}'
+].join('\n');
+
+function sh(type,src){var s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));return s;}
+var prog=gl.createProgram();gl.attachShader(prog,sh(gl.VERTEX_SHADER,VS));gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS));gl.linkProgram(prog);
+if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(prog));
+gl.useProgram(prog);
+var buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+var loc=gl.getAttribLocation(prog,'p');gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
+var U={};['uRes','uT','uLevel','uPulse','uWave','uIri','uIriB','uWC','uA0','uA1','uA2','uA3','uB0','uB1','uB2','uB3'].forEach(function(k){U[k]=gl.getUniformLocation(prog,k);});
+
+/* ---- 状態 ---- */
+var IDLE={p:pal(['#070718','#1b3a78','#4fa3b8','#f3dcf0']),iri:.18};
+var A=IDLE, B=IDLE;                       // A=いまの色、B=染め替え先
+var waveT0=-1, WAVE_DUR=3.4, waveC=[0,0];
+var level=0, levelT=0, pulseT0=-9, tClock=0, flow=0;
+var queue=null, lastAt=0;
+var q=.6, fpsAcc=0, fpsN=0, fpsT=0, fpsShown=0;
+
+function setPal(prefix,P){
+  for(var i=0;i<4;i++) gl.uniform3f(U[prefix+i],P.p[i][0],P.p[i][1],P.p[i][2]);
+}
+function resize(){
+  var dpr=Math.min(window.devicePixelRatio||1,2);
+  var w=Math.max(2,Math.round(innerWidth*dpr*q)), h=Math.max(2,Math.round(innerHeight*dpr*q));
+  if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;gl.viewport(0,0,w,h);}
+}
+addEventListener('resize',resize);resize();
+
+function startWave(P,now){
+  if(waveT0>=0){A=B;}                                  // 途中なら、いま染まった色を土台にする
+  B=P; waveT0=now; pulseT0=now;
+  waveC=[(Math.random()-.5)*.8,(Math.random()-.5)*.8-.1];
+  var cs='rgba('+Math.round(P.p[3][0]*255)+','+Math.round(P.p[3][1]*255)+','+Math.round(P.p[3][2]*255)+',';
+  document.documentElement.style.setProperty('--glow',cs+'.6)');
+}
+var wordTimer=0;
+function showWord(text,kana,from){
+  clearTimeout(wordTimer);
+  elWord.classList.remove('on');
+  void elWord.offsetWidth;
+  elWord.innerHTML='';
+  elWord.appendChild(document.createTextNode(text||kana));
+  var sm=document.createElement('small');sm.textContent=(kana&&kana!==text?kana+'  ·  ':'')+from;elWord.appendChild(sm);
+  elWord.classList.add('on');
+  wordTimer=setTimeout(function(){elWord.classList.remove('on');},5200);
+}
+function hear(text,kana){            // 話し終えた確定結果だけを受け取る
+  var P=colorOf(kana); if(!P) return;
+  var now=tClock;
+  if(waveT0>=0 && now-waveT0<WAVE_DUR*.62){ queue={P:P,text:text,kana:kana}; return; }
+  startWave(P,now); showWord(text,kana,P.from); lastAt=now;
+}
+
+/* ---- ループ ---- */
+var last=performance.now();
+function frame(nowMs){
+  var dt=Math.min(.1,(nowMs-last)/1000); last=nowMs;
+  tClock+=dt;
+  level+=(levelT-level)*Math.min(1,dt*9); levelT*=Math.pow(.02,dt);   // 声が途切れたら自然に静まる
+  flow+=dt*(.06+level*.5);
+  if(queue && waveT0>=0 && tClock-waveT0>=WAVE_DUR*.62){var qq=queue;queue=null;startWave(qq.P,tClock);showWord(qq.text,qq.kana,qq.P.from);}
+  var w=0;
+  if(waveT0>=0){
+    var x=(tClock-waveT0)/WAVE_DUR;
+    if(x>=1){A=B;waveT0=-1;w=0;}
+    else{w=3.5*(1-Math.pow(1-x,2.4));}
+  }
+  var pulse=Math.exp(-(tClock-pulseT0)*1.5);
+  gl.uniform2f(U.uRes,cv.width,cv.height);
+  gl.uniform1f(U.uT,flow+tClock*.035);
+  gl.uniform1f(U.uLevel,level);gl.uniform1f(U.uPulse,pulse);gl.uniform1f(U.uWave,w);
+  gl.uniform1f(U.uIri,A.iri);gl.uniform1f(U.uIriB,B.iri);
+  gl.uniform2f(U.uWC,waveC[0],waveC[1]);
+  setPal('uA',A);setPal('uB',B);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+  // 解像度の自動調整
+  fpsAcc+=dt;fpsN++;
+  if(fpsAcc>=1.5){var fps=fpsN/fpsAcc;fpsShown=fps;fpsAcc=0;fpsN=0;
+    var nq=q; if(fps<42&&q>.36)nq=Math.max(.36,q-.08); else if(fps>58&&q<.82)nq=Math.min(.82,q+.04);
+    if(nq!==q){q=nq;resize();}}
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+/* ============================ 声 ============================ */
+var MODEL_KEY='https://chibi-runtime.invalid/bdf20f38572f970f72bda717acc3f0024db5cf0cf1217483dd848fe472cd50f1/chibi-asr-int8.gguf';
+var CDNS=(Q.get('cdn')?[Q.get('cdn')]:[]).concat(['https://cdn.jsdelivr.net/npm/chibi-runtime@0.4.0/js/asr.mjs','https://unpkg.com/chibi-runtime@0.4.0/js/asr.mjs']);
+var stat={mb:'30.0MB',cache:'',load:'',rec:''};
+function drawStat(){
+  if(!SHOWSTAT){elStat.textContent='';return;}
+  var a=['声のモデル '+stat.mb];
+  if(stat.cache)a.push(stat.cache); if(stat.load)a.push('読み込み '+stat.load); if(stat.rec)a.push('認識 '+stat.rec);
+  a.push(Math.round(fpsShown||0)+'fps');
+  elStat.textContent=a.join('  ·  ');
+}
+setInterval(drawStat,700);
+
+// 認識はWeb Workerで動かす(絵を止めない)。ワーカーが作れなければ画面のスレッドで動かす
+function workerMain(){
+  var rec=null, lis=null;
+  async function tryImport(urls){var err;for(var i=0;i<urls.length;i++){try{return await import(urls[i]);}catch(e){err=e;}}throw err;}
+  function say(o){postMessage(o);}
+  onmessage=async function(e){
+    var m=e.data;
+    try{
+      if(m.t==='load'){
+        var mod=await tryImport(m.urls);
+        rec=await mod.load('chibi-asr',{progress:function(f){say({t:'prog',f:f});}});
+        lis=rec.listen(); say({t:'ready'});
+      }else if(m.t==='pcm'&&lis){
+        var t0=performance.now(); var r=JSON.parse(lis.push(new Int16Array(m.buf)));
+        r.utterances.forEach(function(u){say({t:'utt',kana:u.kana,text:u.text,ms:Math.round(performance.now()-t0)});});
+      }else if(m.t==='flush'&&lis){
+        var r2=JSON.parse(lis.finish());
+        r2.utterances.forEach(function(u){say({t:'utt',kana:u.kana,text:u.text,ms:0});});
+        lis=rec.listen();
+      }
+    }catch(err){say({t:'err',msg:String(err&&err.message||err)});}
+  };
+}
+var worker=null, ready=false, loading=false, listening=false;
+function makeWorker(){
+  try{
+    var url=URL.createObjectURL(new Blob(['('+workerMain.toString()+')()'],{type:'text/javascript'}));
+    var w=new Worker(url,{type:'module'});
+    w.onerror=function(ev){fail('ワーカーを起動できませんでした');};
+    return w;
+  }catch(e){return null;}
+}
+function fail(msg){
+  loading=false;elStart.classList.remove('load','off');elStart.firstChild.nodeValue='もう一度ためす';elSub.textContent=msg;
+  elTip.classList.remove('on');
+}
+function onMsg(m){
+  if(m.t==='prog'){elBar.style.width=Math.round(m.f*100)+'%';elStart.firstChild.nodeValue='声のモデルを読み込み中 '+Math.round(m.f*100)+'%';}
+  else if(m.t==='ready'){
+    ready=true;loading=false;stat.load=((performance.now()-loadT0)/1000).toFixed(1)+'秒';
+    elStart.classList.add('off');
+    if(listening) tipShow();
+  }else if(m.t==='utt'){
+    if(m.ms)stat.rec=(m.ms/1000).toFixed(2)+'秒';
+    if(m.kana) hear(m.text,m.kana);
+  }else if(m.t==='err'){fail('読み込めませんでした: '+m.msg.slice(0,60));}
+}
+var loadT0=0;
+function startModel(){
+  if(ready||loading) return;
+  loading=true;loadT0=performance.now();
+  elStart.classList.add('load');elStart.firstChild.nodeValue='声のモデルを読み込み中 0%';elBar.style.width='0%';
+  if(window.caches&&caches.open){caches.open('chibi-runtime').then(function(c){return c.match(MODEL_KEY);}).then(function(r){stat.cache=r?'保存済み':'初回ダウンロード';}).catch(function(){stat.cache='キャッシュ不明';});}
+  worker=makeWorker();
+  if(worker){worker.onmessage=function(e){onMsg(e.data);};worker.postMessage({t:'load',urls:CDNS});}
+  else fail('このブラウザでは動きませんでした');
+}
+
+/* ---- マイク(16kHzのInt16に直して送る) ---- */
+var ctx=null, stream=null, node=null, srcNode=null, resid=new Float32Array(0), rpos=0;
+var WK='class P extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(1920);this.n=0;}process(i){var c=i[0]&&i[0][0];if(!c)return true;for(var k=0;k<c.length;k++){this.b[this.n++]=c[k];if(this.n===this.b.length){this.port.postMessage(this.b.slice(0));this.n=0;}}return true;}}registerProcessor("cap",P);';
+function feed(f32){
+  var sum=0;for(var i=0;i<f32.length;i++)sum+=f32[i]*f32[i];
+  var rms=Math.sqrt(sum/f32.length); levelT=Math.max(levelT,Math.min(1,rms*7));
+  if(!ready||!worker) return;
+  var ratio=ctx.sampleRate/16000;
+  var inp=new Float32Array(resid.length+f32.length);inp.set(resid);inp.set(f32,resid.length);
+  var out=[];
+  while(rpos+ratio<=inp.length){
+    var a=Math.floor(rpos), b=Math.max(a+1,Math.floor(rpos+ratio)), s=0;
+    for(var k=a;k<b;k++)s+=inp[k];
+    var v=Math.max(-1,Math.min(1,s/(b-a)));out.push(v<0?v*32768:v*32767);
+    rpos+=ratio;
+  }
+  var cut=Math.floor(rpos); resid=inp.slice(cut); rpos-=cut;
+  if(out.length){var i16=new Int16Array(out);worker.postMessage({t:'pcm',buf:i16.buffer},[i16.buffer]);}
+}
+function micBtn(){return document.querySelector('.apk-btn[aria-label="mic"]');}
+function setMicOn(on){var b=micBtn();if(b)b.classList.toggle('apk-on',!!on);}
+var tipOn=false;
+function tipShow(){
+  if(tipOn) return;tipOn=true;
+  elTip.innerHTML='話しかけてみて<br><span style="opacity:.7;font-size:12px">「ゆうやけ」 「うみ」 「あか」 「にじ」</span>';
+  elTip.classList.add('on');setTimeout(function(){elTip.classList.remove('on');},9000);
+}
+async function startMic(){
+  if(listening) return;
+  try{
+    var AC=window.AudioContext||window.webkitAudioContext;
+    ctx=new AC();                                   // クリックの中で作る(iOSの決まり)
+    if(ctx.state==='suspended') ctx.resume();
+    stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+    srcNode=ctx.createMediaStreamSource(stream);
+    if(ctx.audioWorklet){
+      await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WK],{type:'text/javascript'})));
+      node=new AudioWorkletNode(ctx,'cap');node.port.onmessage=function(e){feed(e.data);};
+      srcNode.connect(node);
+      var mute=ctx.createGain();mute.gain.value=0;node.connect(mute);mute.connect(ctx.destination);
+    }else{
+      node=ctx.createScriptProcessor(2048,1,1);node.onaudioprocess=function(e){feed(new Float32Array(e.inputBuffer.getChannelData(0)));};
+      srcNode.connect(node);node.connect(ctx.destination);
+    }
+    resid=new Float32Array(0);rpos=0;
+    listening=true;setMicOn(true);
+    if(ready)tipShow();
+  }catch(err){
+    listening=false;setMicOn(false);
+    var denied=err&&(err.name==='NotAllowedError'||err.name==='SecurityError');
+    elTip.textContent=denied?'マイクが許可されていません。ブラウザの設定でマイクを許可してください':'マイクを開始できませんでした';
+    elTip.classList.add('on');setTimeout(function(){elTip.classList.remove('on');},6000);
+  }
+}
+function stopMic(){
+  if(!listening) return;
+  listening=false;setMicOn(false);
+  if(worker&&ready)worker.postMessage({t:'flush'});
+  try{node&&node.disconnect();srcNode&&srcNode.disconnect();}catch(e){}
+  if(stream)stream.getTracks().forEach(function(t){t.stop();});
+  if(ctx)ctx.close().catch(function(){});
+  ctx=stream=node=srcNode=null;
+}
+function toggleVoice(){
+  if(listening){stopMic();return;}
+  startModel();startMic();
+}
+elStart.addEventListener('click',function(){ if(!loading&&!listening) toggleVoice(); else if(!listening) startMic(); });
+
+/* ============================ ✦ と確認用 ============================ */
+var cyc=DICT.map(function(_,i){return i;}), ci=-1;
+function mutate(){
+  var j; do{j=Math.floor(Math.random()*DICT.length);}while(j===ci&&DICT.length>1); ci=j;
+  var e=DICT[j]; hear(e.n,e.k[0]);
+}
+var say=Q.get('say');
+if(say){var list=say.split(','),si=0;(function nx(){hear(list[si%list.length],list[si%list.length]);si++;setTimeout(nx,5200);})();}
+window.__kotoiro={hear:hear,colorOf:colorOf,setLevel:function(v){levelT=v;}};   // 確認用
+
+APKit.init({
+  canvas:cv, gifName:'kotoiro-loop', clockFormat:'spec',
+  dock:true, autoHide:true, fullscreenButton:false,
+  buttons:[
+    {label:'✦',name:'mutate',onClick:mutate},   // 声なしで色を巡る
+    {label:'🎤',name:'mic',onClick:toggleVoice}  // センサーのボタンは下の操作バーに並べる
+  ]
+});
+})();
+</script>
+</body>
+</html>
