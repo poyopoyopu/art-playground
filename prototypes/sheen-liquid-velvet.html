@@ -5,7 +5,7 @@
      毛: 液面から本当に長い毛が束になって生えている(2026/12/21 おっちゃん「もっとフワフワがいいよね」→「もっとモフモフに」→「猫の毛みたいな感じで」)。毛並みは寝ていて向きがそろい、場所ごとにゆるく変わる。細い毛1本ずつに濃淡があり、毛の向きに沿ってツヤが走る。流れの向きになびき、毛先は明るく根元は暗い。薄い所は奥が透けるので輪郭がふわっとほどける。
      光: 毛先を正面から見ると深く沈み、横から見える縁ほどふわっと光る。色は膜の厚さと傾きで決まり、赤から紫まで一周する(玉虫色)。
      色の時計: 10秒ごとの一滴が「次の色」を連れてくる。落ちた所から、ひだの流れに沿って色が染みていき、次の一滴までに画面全体が染まる。1滴で虹の6分の1、1分でひと回り。毎分00秒は虹がまるごと1周ぶん一気に渡り、正時は2周ぶん+大きなうねり。模様は変えない
-     滴: 着水の輪(波紋)は立てない。毛玉はすっと溶け込み、色だけがひだに沿って広がる(2026/12/21 おっちゃんiPhone「波紋？のアクションが気に食わないなー」「色の変化がもっと欲しい」)
+     滴の波紋: 一滴ごとに、太くとろりとした波が2〜3本、画面の端まで渡っていく。波はひだの厚い所で遅く、薄い所で速く進むので、輪はひだに沿ってたわむ(まん丸の的にならない)。色もその波と一緒に広がる(2026/12/21 おっちゃんiPhone「波紋？のアクションが気に食わないなー」「色の変化がもっと欲しい」→波紋を消したら「波紋がないと液体にならないだろ」)
      触ると: なぞった所を引きずって盛り上げる。軽く叩くと小さな一滴。✦=敷き直す ↻=静める
      確認用: ?fast=1 で15秒ごとに大きな1滴、?hour=1 で毎回が正時の動き。WebGL2・音なし・Wake Lock -->
 <html lang="ja">
@@ -82,13 +82,13 @@ var FS_MAC='#version 300 es\nprecision highp float;precision highp sampler2D;\n'
 ' n=mix(n,av,1.-exp(-dt*5.));n=mix(n,texture(PT,uv).rg,1.-exp(-dt*.03));o=vec4(n,0,1);}';
 // 水面の波: 波の方程式(高さの加速度 = 波の速さ² × まわりとの高さの差)。波は広がり、ぶつかれば重なり合う。
 // 油膜には波を静める性質がある(厚い膜の上ほど波が早く消える)。端では波を吸い込む(見えない壁で跳ね返らせない)
-var FS_WAVE='#version 300 es\nprecision highp float;in vec2 uv;out vec4 o;uniform sampler2D W,S;uniform vec2 res;uniform float dt,time,swell;uniform vec4 imp[10];uniform int nimp;\n'+NOISE+'\n'+
+var FS_WAVE='#version 300 es\nprecision highp float;in vec2 uv;out vec4 o;uniform sampler2D W,S,P;uniform vec2 res;uniform float dt,time,swell;uniform vec4 imp[10];uniform int nimp;\n'+NOISE+'\n'+
 'void main(){vec2 px=1./res;vec4 w=texture(W,uv);\n'+
 ' float lap=texture(W,uv-vec2(px.x,0)).r+texture(W,uv+vec2(px.x,0)).r+texture(W,uv-vec2(0,px.y)).r+texture(W,uv+vec2(0,px.y)).r-4.*w.r;\n'+
 ' float cov=smoothstep(.2,.45,texture(S,uv).b);vec2 x=uv*res;vec2 e=min(x,res-x);float edge=1.-smoothstep(0.,20.,min(e.x,e.y));\n'+
-' float damp=.55+14.*edge;\n'+
+' float damp=.12+14.*edge;float fa=texture(P,uv).g*44.;float c2=1250.-480.*sin(fa+.45*sin(fa));\n'+
 ' vec4 nL=texture(W,uv-vec2(px.x,0)),nR=texture(W,uv+vec2(px.x,0)),nD=texture(W,uv-vec2(0,px.y)),nU=texture(W,uv+vec2(0,px.y));\n'+
-' float v=mix(w.g,.25*(nL.g+nR.g+nD.g+nU.g),1.-exp(-9.*dt))+dt*800.*lap;v*=exp(-damp*dt);\n'+
+' float v=mix(w.g,.25*(nL.g+nR.g+nD.g+nU.g),1.-exp(-4.*dt))+dt*c2*lap;v*=exp(-damp*dt);\n'+
 ' for(int i=0;i<10;i++){if(i>=nimp)break;vec2 d=x-imp[i].xy;v-=imp[i].w*exp(-dot(d,d)/(imp[i].z*imp[i].z));}\n'+
 // ゆっくりした息づかい: 大きなうねりがいつも布の液面を持ち上げたり沈めたりする
 ' v+=dt*.10*(noise(vec3(x*.026+vec2(time*.25,0.),time*.45))+.5*noise(vec3(x*.045-vec2(0.,time*.3)+31.,time*.8)));v-=dt*.6*w.r;\n'+
@@ -265,12 +265,15 @@ var needRes=true;addEventListener('resize',function(){needRes=true;});
 
 // ---------- 滴 ----------
 // 滴は上から落ちてきて(約0.55秒)、着水した瞬間に石けんが広がり始め、波紋としぶきが立つ
+var AMP=+Q.get('amp')||1.5;
 var inj=[],imps=[],falls=[],spl={x:0,z:0,age:9,R:0};
 var FALLT=.55,DROPR=.046;
 function land(f){
   if(f.clock)startHue(f);
   if(!f.clock){blooms.push({x:f.x,z:f.z,age:0});if(blooms.length>6)blooms.shift();}
-  var big=f.size>=.6;
+  var big=f.size>=.6,k,cs=Math.max(1,GB[2]/SW/.0051);   // cs=横画面は格子が粗いので、波の太さと高さをそろえる
+  // 重い液体の着水: 沈む→持ち上がる→もう一度ゆるく沈む。太い波が2〜3本だけ外へ渡る
+  for(k=0;k<3;k++)imps.push({x:f.x,z:f.z,t:k*.42,r:(big?13:10)/Math.sqrt(cs),a:(k%2?-1:1)*(big?AMP:AMP*.8)*[1,.85,.4][k]*Math.pow(cs,1.4)});
   spl={x:f.x,z:f.z,age:0,R:DROPR*(big?1:.7)};}
 function release(x,z,size,key){falls.push({x:x,z:z,size:size,t:0,clock:key!==undefined,key:key});}
 function rnd(k){var x=Math.sin(k*91.7+12.3)*43758.5453;return x-Math.floor(x);}
@@ -319,7 +322,7 @@ function step(dt){
   var ia=new Float32Array(40),ni=0;
   for(i=imps.length-1;i>=0;i--){var m=imps[i];m.t-=dt;if(m.t<=0&&ni<10){var c=toCell(m.x,m.z);ia[ni*4]=c[0];ia[ni*4+1]=c[1];ia[ni*4+2]=m.r;ia[ni*4+3]=m.a;ni++;imps.splice(i,1);}}
   gl.bindFramebuffer(gl.FRAMEBUFFER,wt[1-wc][1]);gl.viewport(0,0,SW,SH);gl.useProgram(pWave.p);
-  bind(pWave.u.W,0,wt[wc][0]);bind(pWave.u.S,1,tex[cur]);gl.uniform2f(pWave.u.res,SW,SH);gl.uniform1f(pWave.u.dt,dt);gl.uniform1f(pWave.u.time,simTime%600.);gl.uniform1f(pWave.u.swell,swellY);gl.uniform4fv(pWave.u.imp,ia);gl.uniform1i(pWave.u.nimp,ni);
+  bind(pWave.u.W,0,wt[wc][0]);bind(pWave.u.S,1,tex[cur]);bind(pWave.u.P,2,pf[pc][0]);gl.uniform2f(pWave.u.res,SW,SH);gl.uniform1f(pWave.u.dt,dt);gl.uniform1f(pWave.u.time,simTime%600.);gl.uniform1f(pWave.u.swell,swellY);gl.uniform4fv(pWave.u.imp,ia);gl.uniform1i(pWave.u.nimp,ni);
   gl.drawArrays(gl.TRIANGLE_STRIP,0,4);wc=1-wc;gl.activeTexture(gl.TEXTURE0);
   for(i=inj.length-1;i>=0;i--){inj[i].t-=dt;if(inj[i].t<=0)inj.splice(i,1);}
   simTime+=dt;}
@@ -332,7 +335,7 @@ function startHue(f){var d=new Date(),k=f.key,min=k%6===0,big=min&&(HOUR||(d.get
   hueC={a:b-1/6-(big?2:min?1:0),b:b,x:f.x,z:f.z,age:0,big:min};
   if(big)swellY=-30;}
 function stepHue(dt){
-  if(swellY>-90){swellY+=dt*28.3;if(swellY>SH+40)swellY=-99;}
+  if(swellY>-90){swellY+=dt*35.4;if(swellY>SH+40)swellY=-99;}
   hueC.age+=dt;for(var i=blooms.length-1;i>=0;i--){blooms[i].age+=dt;if(blooms[i].age>BLIFE)blooms.splice(i,1);}}
 var blooms=[],BLIFE=11;   // 小さな一滴が咲かせる色
 function bloomData(){var a=new Float32Array(24),u=SW/GB[2];for(var i=0;i<6;i++){var b=blooms[i];if(!b){a[i*4+2]=1;continue;}var c=toCell(b.x,b.z),t=b.age,k=t/BLIFE;
