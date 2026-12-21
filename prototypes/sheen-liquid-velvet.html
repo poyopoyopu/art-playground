@@ -2,6 +2,7 @@
 <!-- SHEEN 液体ビロード そのもの版(試作) — クロちゃん(Claude)作。2026/12/21 おっちゃん依頼(「底にじゃなくて、仮想でビロードを液体にするのよ」「別で作ろうか」)。元は prototypes/sheen-velvet.html(水の底のビロード。そちらも残す)。ap-kit.js統合: クロちゃん -->
 <!-- 世界の法則: ビロードそのものが液体。水は無い。流れに運ばれるひだも、滴でできる輪も、同じ1枚の液面の本当の高さ(視線で面をたどるので、手前のひだが奥を隠す)。
      とろさ: 重くて粘る。細かい波はすぐならされ、太いうねりと輪だけが残る。しぶきは上がらず、滴はとぷんと沈む。
+     毛: 液面から本当に短い毛が生えている(2026/12/21 おっちゃん「もっとフワフワがいいよね」)。流れの向きになびき、毛先は明るく根元は暗い。薄い所は奥が透けるので輪郭がふわっとほどける。
      光: 毛先を正面から見ると深く沈み、横から見える縁ほどふわっと光る。色は膜の厚さと傾きで決まり、赤から紫まで一周する(玉虫色)。
      時計: 毎分00秒に大きな1滴、10秒ごとに小さな1滴。触ると: なぞった所を引きずって盛り上げる。軽く叩くと小さな一滴。✦=敷き直す ↻=静める
      確認用: ?fast=1 で15秒ごとに大きな1滴。WebGL2・音なし・Wake Lock -->
@@ -148,26 +149,35 @@ var FS_DRAW='#version 300 es\nprecision highp float;precision highp sampler2D;\n
 'vec3 velvet(vec3 N,vec3 V,float t,float cav,float gr){vec3 L=normalize(vec3(-.55,.75,.45)),H=normalize(V+L);\n'+
 ' float nh=clamp(dot(N,H),0.,1.),nv=clamp(dot(N,V),0.,1.),nl=clamp(dot(N,L)*.85+.15,0.,1.);\n'+
 ' vec3 fc=rain(t*sqrt(1.-(1.-nv*nv)/2.13)/.93);\n'+
-' float rim=pow(clamp(1.-nv+gr*.10,0.,1.),1.9);float back=pow(clamp(1.-nh*nh,0.,1.),1.2)*nl;\n'+
-' vec3 soft=mix(fc,vec3(dot(fc,vec3(.33))),.14);vec3 body=fc*fc*(.07+.30*nl*nl)*mix(.30,1.,cav);\n'+
+' float rim=pow(clamp(1.-nv+gr*.10,0.,1.),1.45);float back=pow(clamp(1.-nh*nh,0.,1.),1.2)*nl;\n'+
+' vec3 soft=mix(fc,vec3(dot(fc,vec3(.33))),.14);vec3 body=mix(fc*fc,fc,.4)*(.10+.32*nl)*mix(.45,1.,cav);\n'+
 ' return (body+soft*(rim*2.7+back*1.15)*mix(.45,1.,cav))*(1.+.42*gr)+vec3(.016,.006,.034);}\n'+
 'float grain(vec2 q,float d){float g=hs(floor(q*520.))*.6+vn(q*210.)*.4;return (g-.5)*(1.-smoothstep(1.7,2.8,d));}\n'+
 // 液面の高さ: 流れに運ばれるひだ + 着水や指でできる波。どちらもビロードそのものの盛り上がり
 'float fold(vec2 g0){float a=tx(PF,g0).g*44.;return sin(a+.7*sin(a))+.22*sin(a*2.+1.3);}\n'+
 'float hgt(vec2 xz){vec2 g0=gridUV(xz);return .042*fold(g0)+1.6*texture(W,g0).r;}\n'+
+// 毛: 1本ずつ長さの違う短い毛。流れに乗って動く(少しずつ流しては元へ戻す2枚を重ね、つなぎ目が見えないようにする)
+'float fur(vec2 x,vec2 fl,float f0,float w0,vec2 o){return mix(vn((x-fl*f0-o)*225.),vn((x-fl*fract(f0/1.4+.5)*1.4-o)*225.+37.),w0);}\n'+
 'vec3 surf(vec3 p,vec3 rd,float blur){\n'+
-' float top=.17,t0=(top-p.y)/rd.y,t1=(-top-p.y)/rd.y,st=(t1-t0)/16.,t=t0,pd=top-hgt((p+rd*t0).xz),d=pd;\n'+
-' for(int i=0;i<16;i++){t+=st;vec3 q=p+rd*t;d=q.y-hgt(q.xz);if(d<0.)break;pd=d;}\n'+
-' t-=st*clamp(-d/(pd-d+1e-5),0.,1.);vec3 q=p+rd*t;q.y=hgt(q.xz);\n'+
+' float top=.17,t0=(top-p.y)/rd.y,t1=(-top-p.y)/rd.y,st=(t1-t0)/16.,t=t0,pd=top-hgt((p+rd*t0).xz)-.036,d=pd;\n'+
+' for(int i=0;i<16;i++){t+=st;vec3 q=p+rd*t;d=q.y-hgt(q.xz)-.036;if(d<0.)break;pd=d;}\n'+
+' t-=st*clamp(-d/(pd-d+1e-5),0.,1.);vec3 q=p+rd*t;\n'+
 ' vec2 e=vec2(.0075,0);vec3 N=normalize(vec3(hgt(q.xz-e.xy)-hgt(q.xz+e.xy),2.*e.x,hgt(q.xz-e.yx)-hgt(q.xz+e.yx)));\n'+
 ' vec2 g0=gridUV(q.xz);float h=texture(S,g0).b,pr=tx(PF,g0).r;float tk=sqrt(h)/.84;tk=tk>1.?1.+.16*(tk-1.):tk;\n'+
-' return velvet(N,-rd,tk*(.84+.42*smoothstep(.08,.92,pr)),smoothstep(-.06,.06,q.y),grain(q.xz,length(q-cam)));}\n'+
+// 毛の層を手前から奥へたどる。毛先は光を受けて明るく、根元ほど暗い。薄い所は奥の毛が透けるので、輪郭がふわっとほどける
+' vec4 sf=texture(S,g0);vec2 fl=sf.rg*gbox.z/wres.x;fl*=min(1.,.07/(length(fl)+1e-4));float f0=mod(time,1.4),w0=abs(f0/.7-1.);vec2 lean=fl/(length(fl)+.05)*.020+N.xz*.35*.036;\n'+
+' float th=tk*(.84+.42*smoothstep(.08,.92,pr)),cv=smoothstep(-.06,.06,q.y-.036);vec3 V=-rd;\n'+
+' vec3 tip=velvet(N,V,th,cv,0.);float ds=.036/(9.*max(dot(N,V),.22));vec3 acc=vec3(0);float al=0.;\n'+
+' for(int k=0;k<10;k++){vec3 x=q+rd*ds*(float(k)+.5);float hh=(x.y-hgt(x.xz))/.036;if(hh<0.)break;\n'+
+'  float dn=fur(x.xz,fl,f0,w0,lean*hh*hh);float a=smoothstep(-.06,.22,dn*1.25-hh)*.62;\n'+
+'  acc+=(1.-al)*a*tip*(.46+.92*hh+.34*(dn-.5));al+=(1.-al)*a;if(al>.97)break;}\n'+
+' return acc+(1.-al)*tip*.44;}\n'+
 // しぶき(落ちてくる滴・跳ね上がる柱・ちぎれた粒)の形
 'float sdS(vec3 p,vec3 c,float r){return length(p-c)-r;}\n'+
 'float sdCap(vec3 p,vec3 a,vec3 b,float r){vec3 pa=p-a,ba=b-a;float h=clamp(dot(pa,ba)/dot(ba,ba),0.,1.);return length(pa-ba*h)-r;}\n'+
 'float smin(float a,float b,float k){float h=clamp(.5+.5*(b-a)/k,0.,1.);return mix(b,a,h)-k*h*(1.-h);}\n'+
 'float splash(vec3 p){float d=10.;\n'+
-' if(fall.w>0.)d=sdS(p,fall.xyz,fall.w);\n'+
+' if(fall.w>0.){vec3 dd=normalize(p-fall.xyz+1e-5);d=(sdS(p,fall.xyz,fall.w)-.010*vn(vec2(dot(dd,cr),dot(dd,cu))*vec2(17.,12.)+9.))*.6;}\n'+
 ' return d;}\n'+
 'vec3 nrm(vec3 p){vec2 e=vec2(.0008,0);return normalize(vec3(splash(p+e.xyy)-splash(p-e.xyy),splash(p+e.yxy)-splash(p-e.yxy),splash(p+e.yyx)-splash(p-e.yyx)));}\n'+
 'void main(){vec2 sc=(uv*2.-1.);float asp=scr.x/scr.y;\n'+
@@ -179,7 +189,7 @@ var FS_DRAW='#version 300 es\nprecision highp float;precision highp sampler2D;\n
 ' if(fall.w>0.){vec3 c0=fall.w>0.?vec3(fall.x,.0,fall.z):vec3(spl.x,0.,spl.y);float top=fall.w>0.?max(fall.y,.3):.3;\n'+
 '  vec3 bc=c0+vec3(0,top*.5,0);float br=top*.5+.15;vec3 oc=cam-bc;float bb=dot(oc,rd),cc=dot(oc,oc)-br*br,disc=bb*bb-cc;\n'+
 '  if(disc>0.){float t=max(-bb-sqrt(disc),0.),t1=-bb+sqrt(disc);for(int i=0;i<48;i++){vec3 q=cam+rd*t;float dd=splash(q);if(dd<.0004){\n'+
-'    vec3 n=nrm(q);vec2 cg=gridUV(c0.xz);float HUEC=.84+.42*smoothstep(.08,.92,tx(PF,cg).r);col=velvet(n,-rd,HUEC+q.y*.7,.8+.2*n.y,grain(q.xz+q.yy,length(q-cam)));break;}t+=max(dd,.0006);if(t>t1)break;}}}\n'+
+'    vec3 n=normalize(mix(normalize(q-fall.xyz),nrm(q),.30));float pf=length(q-fall.xyz)/fall.w;vec2 cg=gridUV(c0.xz);float HUEC=.84+.42*smoothstep(.08,.92,tx(PF,cg).r);col=velvet(n,-rd,HUEC,.8+.2*n.y,0.)*mix(.55,1.15,clamp((pf-1.)*5.,0.,1.));break;}t+=max(dd,.0006);if(t>t1)break;}}}\n'+
 // 奥は闇に沈む・四隅を少し落とす
 ' col*=mix(1.,.72,smoothstep(1.8,3.4,dist));col*=1.-.10*dot(sc*.7,sc*.7);\n'+
 ' col=1.-exp(-col*3.5);col=pow(col,vec3(.85));\n'+
@@ -370,7 +380,7 @@ APKit.init({
     {label:'↻',name:'reset',onClick:function(){inj=[];imps=[];falls=[];spl.R=0;pour();}}   // 水面を静める(石けんも流れも消える)
   ]
 });
-showHint('ビロードそのものが、とろりと流れる<br>10秒ごとに小さな一滴、毎分00秒に大きな一滴<br><br>なぞると引きずる / 軽く叩くと小さな一滴',7000);
+showHint('ふわふわのビロードが、とろりと流れる<br>10秒ごとに小さな一滴、毎分00秒に大きな一滴<br><br>なぞると引きずる / 軽く叩くと小さな一滴',7000);
 })();
 </script>
 </body>
