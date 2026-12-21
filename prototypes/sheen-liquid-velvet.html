@@ -118,6 +118,12 @@ var FS_SIM='#version 300 es\nprecision highp float;in vec2 uv;out vec4 o;\n'+
 '  float g=exp(-r2);h+=inj[i].w*dt*g;v+=normalize(d+1e-4)*inj[i].w*dt*16.*exp(-r2*.5)*sqrt(r2);}\n'+
 ' o=vec4(v,clamp(h,0.,4.),min(c,40.));}';
 
+// 液面の高さを1枚の画に焼く(r=ひだ g=波)。そのあと縦横にならす: 厚い毛皮は細く鋭くは折れないので、峰はいつも丸い(2026/12/21 おっちゃん「峰をもっと滑らかに」)
+var FS_HGT='#version 300 es\nprecision highp float;precision highp sampler2D;\n'+TX+'in vec2 uv;out vec4 o;uniform sampler2D P,W;\n'+
+'void main(){float a=tx(P,uv).g*44.;o=vec4(sin(a+.45*sin(a))+.08*sin(a*2.+1.3),texture(W,uv).r,0,1);}';
+var FS_HBL='#version 300 es\nprecision highp float;in vec2 uv;out vec4 o;uniform sampler2D H;uniform vec2 dir;\n'+
+'void main(){vec2 s=vec2(0),n=vec2(0);for(int i=-14;i<=14;i++){float x=float(i);vec2 g=exp(-x*x/vec2(2.*49.,2.*4.));s+=g*texture(H,uv+dir*x).rg;n+=g;}o=vec4(s/n,0,1);}';
+
 // 指でなぞる: その場の流れを指の動きに寄せる(別パスで軽く)
 var FS_STIR='#version 300 es\nprecision highp float;in vec2 uv;out vec4 o;uniform sampler2D S;uniform vec2 res;uniform vec4 st;uniform float rad;\n'+
 'void main(){vec4 s=texture(S,uv);vec2 d=uv*res-st.xy;float w=exp(-dot(d,d)/(rad*rad));s.rg=mix(s.rg,st.zw,w*.85);o=s;}';
@@ -154,8 +160,7 @@ var FS_DRAW='#version 300 es\nprecision highp float;precision highp sampler2D;\n
 ' return (body+soft*(rim*2.2+back*1.15)*mix(.45,1.,cav))*(1.+.42*gr)+vec3(.016,.006,.034);}\n'+
 'float grain(vec2 q,float d){float g=hs(floor(q*520.))*.6+vn(q*210.)*.4;return (g-.5)*(1.-smoothstep(1.7,2.8,d));}\n'+
 // 液面の高さ: 流れに運ばれるひだ + 着水や指でできる波。どちらもビロードそのものの盛り上がり
-'float fold(vec2 g0){float a=tx(PF,g0).g*44.;return sin(a+.45*sin(a))+.08*sin(a*2.+1.3);}\n'+
-'float hgt(vec2 xz){vec2 g0=gridUV(xz);return .042*fold(g0)+1.6*texture(W,g0).r;}\n'+
+'float hgt(vec2 xz){vec2 h=texture(W,gridUV(xz)).rg;return .046*h.r+1.6*h.g;}\n'+
 // 毛: 長い毛が束になって生えている。細かい毛(1本ずつ)と毛束(ふさ)の2つの大きさ。流れに乗って動く(少しずつ流しては元へ戻す2枚を重ね、つなぎ目が見えないようにする)
 // 戻り値は毛の長さ(0〜1)。ふさの真ん中ほど長く、ふさの境目は短いので谷になる
 'float fur1(vec2 x){float c=vn(x*34.);return .40*c+.24*vn(x*95.+c*2.)+.54*vn(x*270.);}\n'+
@@ -202,8 +207,8 @@ function sh(type,src){var s=gl.createShader(type);gl.shaderSource(s,src);gl.comp
 function prog(fs){var p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,VS));gl.attachShader(p,sh(gl.FRAGMENT_SHADER,fs));gl.bindAttribLocation(p,0,'p');gl.linkProgram(p);
   if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));
   var u={},n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);for(var i=0;i<n;i++){var a=gl.getActiveUniform(p,i);u[a.name.replace('[0]','')]=gl.getUniformLocation(p,a.name);}return {p:p,u:u};}
-var pInit,pSim,pStir,pDraw,pPat,pCopy,pAdv,pMac,pWave;
-try{pPat=prog(FS_PAT);pCopy=prog(FS_PCOPY);pAdv=prog(FS_ADV);pMac=prog(FS_MAC);pWave=prog(FS_WAVE);pInit=prog(FS_INIT);pSim=prog(FS_SIM);pStir=prog(FS_STIR);pDraw=prog(FS_DRAW);}catch(err){console.error(err);showHint('この端末では表示できないみたい',1e9);return;}
+var pInit,pSim,pStir,pDraw,pPat,pCopy,pAdv,pMac,pWave,pHgt,pHbl;
+try{pPat=prog(FS_PAT);pCopy=prog(FS_PCOPY);pAdv=prog(FS_ADV);pMac=prog(FS_MAC);pWave=prog(FS_WAVE);pHgt=prog(FS_HGT);pHbl=prog(FS_HBL);pInit=prog(FS_INIT);pSim=prog(FS_SIM);pStir=prog(FS_STIR);pDraw=prog(FS_DRAW);}catch(err){console.error(err);showHint('この端末では表示できないみたい',1e9);return;}
 var vb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,vb);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
 gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
 
@@ -221,7 +226,7 @@ function mkTex(w,h,lo,hi){var t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,ft);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,ft);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
   var f=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,f);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);return [t,f];}
-var seed=Math.random()*100,pf=[],pc=0,PFW=0,PFH=0,wt=[],wc=0,pat=null,PW=0,PH=0;
+var seed=Math.random()*100,pf=[],pc=0,PFW=0,PFH=0,wt=[],wc=0,ht=[],pat=null,PW=0,PH=0;
 function bakePattern(){
   gl.bindFramebuffer(gl.FRAMEBUFFER,pat[1]);gl.viewport(0,0,PW,PH);gl.useProgram(pPat.p);
   gl.uniform2f(pPat.u.asp,GB[2]*.75,GB[3]*.75);gl.uniform1f(pPat.u.seed,seed);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
@@ -241,7 +246,7 @@ function setupGrid(){
   var nw=Math.round((x1-x0)/cell),nh=Math.round((z1-z0)/cell);
   if(nw===SW&&nh===SH)return;
   SW=nw;SH=nh;GB=[x0,z0,x1-x0,z1-z0];
-  tex=[];fbo=[];wt=[];pf=[];for(var i=0;i<2;i++){var a=mkTex(SW,SH);tex.push(a[0]);fbo.push(a[1]);wt.push(mkTex(SW,SH));}cur=0;wc=0;
+  tex=[];fbo=[];wt=[];pf=[];ht=[mkTex(SW,SH),mkTex(SW,SH)];for(var i=0;i<2;i++){var a=mkTex(SW,SH);tex.push(a[0]);fbo.push(a[1]);wt.push(mkTex(SW,SH));}cur=0;wc=0;
   PFW=Math.round(SW*1.6);PFH=Math.round(SH*1.6);for(i=0;i<3;i++)pf.push(mkTex(PFW,PFH,false,true));pc=0;
   var sc=1600/Math.max(SW,SH);PW=Math.round(SW*sc);PH=Math.round(SH*sc);pat=mkTex(PW,PH);
   gl.bindTexture(gl.TEXTURE_2D,pat[0]);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.MIRRORED_REPEAT);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.MIRRORED_REPEAT);
@@ -316,10 +321,17 @@ function step(dt){
   gl.drawArrays(gl.TRIANGLE_STRIP,0,4);wc=1-wc;gl.activeTexture(gl.TEXTURE0);
   for(i=inj.length-1;i>=0;i--){inj[i].t-=dt;if(inj[i].t<=0)inj.splice(i,1);}
   simTime+=dt;}
+function bakeHeight(){
+  gl.viewport(0,0,SW,SH);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,ht[0][1]);gl.useProgram(pHgt.p);bind(pHgt.u.P,0,pf[pc][0]);bind(pHgt.u.W,1,wt[wc][0]);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+  gl.useProgram(pHbl.p);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,ht[1][1]);bind(pHbl.u.H,0,ht[0][0]);gl.uniform2f(pHbl.u.dir,1/SW,0);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,ht[0][1]);bind(pHbl.u.H,0,ht[1][0]);gl.uniform2f(pHbl.u.dir,0,1/SH);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);}
 function draw(){
+  bakeHeight();
   gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,W,H);gl.useProgram(pDraw.p);
   gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tex[cur]);gl.uniform1i(pDraw.u.S,0);
-  bind(pDraw.u.PF,1,pf[pc][0]);bind(pDraw.u.W,2,wt[wc][0]);gl.activeTexture(gl.TEXTURE0);gl.uniform2f(pDraw.u.wres,SW,SH);gl.uniform2f(pDraw.u.pres,PFW,PFH);
+  bind(pDraw.u.PF,1,pf[pc][0]);bind(pDraw.u.W,2,ht[0][0]);gl.activeTexture(gl.TEXTURE0);gl.uniform2f(pDraw.u.wres,SW,SH);gl.uniform2f(pDraw.u.pres,PFW,PFH);
   gl.uniform2f(pDraw.u.scr,innerWidth,innerHeight);gl.uniform4f(pDraw.u.gbox,GB[0],GB[1],GB[2],GB[3]);
   gl.uniform3f(pDraw.u.cam,0,CAMH,0);gl.uniform3fv(pDraw.u.cf,CF);gl.uniform3fv(pDraw.u.cu,CU);gl.uniform3fv(pDraw.u.cr,CR);gl.uniform1f(pDraw.u.tanH,TANH);gl.uniform1f(pDraw.u.time,simTime);
   var f=falls.length?falls[0]:null;   // 落ちている最中の滴(いちばん古いもの)
