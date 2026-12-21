@@ -1,3 +1,4 @@
+- 2026-12-21 クロちゃん: MOLTEN PLUSHを採用・art-v132として昇格し、CURRENTに設定、録画の対象にも追加(おっちゃん依頼「採用カレントへ 録画もね」、直しを経ておっちゃん承認「OK」)。`prototypes/sheen-liquid-velvet.html`をコピーして`ap-kit.js`のパスをルート用に直しただけ。それまでのCURRENTのRAINBOW RIVER(v130)はLOGのLUMEN(v131)の下へ。ポスター撮影用に ?pal=0〜6(配色の固定)を追加。ポスター・共有カード・リール用カバーを作成(art-v132-molten-plush.html, index.html, sitemap.xml, tools/poster-config.json, posters/, og/, reel/, prototypes/sheen-liquid-velvet.html, CHANGELOG.md)
 - 2026-12-21 クロちゃん: 試作MOLTEN PLUSHの白と黒を純白と漆黒に(おっちゃん「純白と漆黒って感じがいいのよ」)。白の青み・桜色、黒の紫みを完全に抜いて色味ゼロに。白は影まで明るく、黒は底まで沈めて縁の光だけ残す。指の一滴は白に薄墨、黒に白。色の版は変更なし。確認(ヘッドレスChromium): 描画のエラーなし、白・黒・切り替わり・指の滴を縦画面で確認。iPhone実機は未確認(prototypes/sheen-liquid-velvet.html, CHANGELOG.md)
 - 2026-12-21 クロちゃん: 試作MOLTEN PLUSHに白と黒の生地を追加(おっちゃん「あとは白と黒のバージョンも欲しいな」)。◐ボタンで 色→白→黒→色。真ん中に一滴落ちて、そこから生地ごと染まる。白は青みの影とほのかな桜色、黒は墨色に銀の縁。白では指の一滴が黒っぽく、黒では白く咲く。?mode=white / ?mode=black で最初からその生地。色の版は変更なし。確認(ヘッドレスChromium): 描画のエラーなし、白・黒・切り替わり・指の滴を縦画面で確認。iPhone実機は未確認(prototypes/sheen-liquid-velvet.html, CHANGELOG.md)
 - 2026-12-21 クロちゃん: 試作MOLTEN PLUSHの色合いを移り変わる形に(おっちゃんiPhone「いいね」「あとは色合いの変化かなー」「美しくね」)。これまでは虹を回すだけで全体の印象が同じだった。毎分00秒は必ず虹、20秒と40秒の一滴で配色ごと移る(夕焼け→深海/花園→オーロラ/オパール→宝石、3分で全部を巡る)。指の一滴は、これから来る配色を先に咲かせる。波紋・模様・毛は変更なし。確認(ヘッドレスChromium): 描画のエラーなし、7つの配色すべてを縦画面で確認。iPhone実機での見え方・重さは未確認(prototypes/sheen-liquid-velvet.html, CHANGELOG.md)
@@ -959,9 +960,10 @@
 
 ## 現在の状態(変わったら書き換える)
 
-- LOG先頭(2026/12/06〜): LUMEN(`art-v131-lumen.html`。録画対象。試作版`prototypes/lumen.html`も残す)、その下にBEAD CURTAIN以下
+- LOG先頭(2026/12/06〜): LUMEN(`art-v131-lumen.html`。録画対象。試作版`prototypes/lumen.html`も残す)、その下にRAINBOW RIVER(v130。CURRENTを降りた、2026/12/21)、その下にBEAD CURTAIN以下
 - (旧)LOG先頭(2026/11/28〜): BEAD CURTAIN(`art-v129-bead-curtain.html`。録画対象。試作版`prototypes/bead-curtain.html`も残す)、その下にRAIN TURNS(`art-v128-rain-turns.html`。録画対象。試作版`prototypes/quantum-rain.html`も残す)。GLASS RELAY(v127)はCURRENTを降りて、RAIN TURNSの下(INK RINGSの上)へ(2026/12/04)
-- CURRENT(2026/12/04〜): RAINBOW RIVER(`art-v130-rainbow-river.html`。色の近い魚が隣を泳ぎ、約1000匹が虹のS字の帯になって流れる。🐟で潜りっぱなし、📖で見どころ・魚を選んで追いかける、潜っている間は魚をタップで名前と説明、ときどきイカの狩り。録画対象。試作版`prototypes/rainbow-river.html`も残す。直すときは両方に入れる)
+- CURRENT(2026/12/21〜): MOLTEN PLUSH(`art-v132-molten-plush.html`。毛足の長いビロードそのものが液体。10秒ごとの一滴で波紋と色が広がり、20秒ごとに配色が移る(毎分00秒は虹)、正時は大きなうねり。◐で純白・漆黒。録画対象。試作版`prototypes/sheen-liquid-velvet.html`も残す。直すときは両方に反映する)
+- (旧)CURRENT(2026/12/04〜12/21): RAINBOW RIVER(`art-v130-rainbow-river.html`。色の近い魚が隣を泳ぎ、約1000匹が虹のS字の帯になって流れる。🐟で潜りっぱなし、📖で見どころ・魚を選んで追いかける、潜っている間は魚をタップで名前と説明、ときどきイカの狩り。録画対象。試作版`prototypes/rainbow-river.html`も残す。直すときは両方に入れる)
 - (旧)CURRENT: GLASS RELAY(`art-v127-glass-relay.html`。透き通る虹色のガラスのドミノだけのピタゴラ装置。5分で1周するコース(1分ごとに8〜10個、しかけ19種。水槽にもぐる「水の中」・マグマの池に倒れこむ「マグマ」も)が時刻のフィールドのまわりを回り、毎分0秒に途中の分の数字のフィールドが倒れて分の数字が出て、5分ごとにフィールドへ届いて新しい HH:MM になる。10分ごと・正時は大仕掛け。録画対象。2026/11/26採用。試作版`prototypes/glass-relay.html`も残す)。その前のCURRENTはINK RINGS(`art-v126-ink-rings.html`、LOG先頭へ)、その前はSAIUN(`art-v125-saiun.html`)
 - 試作の整理(2026/11/09): クロちゃん作の止まっていた試作は、CAMPFIRE・RESONANCEだけ残し、他はボツ(ファイルは`prototypes/`に残す)。チャッピー作の試作(CUBE COSMOS・GRAFT LAW・HINGE LAW・PARADOX ENGINE・INSIDE OUT)は、この整理の対象外で未判断のまま
 - LOG先頭(2026/11/10〜): 28 SHELLS(`art-v122-28-shells.html`。録画対象。試作版`prototypes/28-shells.html`と元の`prototypes/fireworks-21.html`も残す)、その下にCAMPFIRE(`art-v121-campfire.html`。録画対象。試作版`prototypes/campfire.html`も残す)、その下にWINDOW FOG(`art-v119-window-fog.html`。録画対象)、その下にBLINK LAW(`art-v118-blink-law.html`。カメラ作品。録画対象)、その下にGAZE LAW(`art-v117-gaze-law.html`。カメラ作品。録画対象)、その下にKOMOREBI(`art-v115-komorebi.html`。録画対象。隠しメニューあり)、RING DIAL(`art-v113-ring-dial.html`。録画対象)、
