@@ -9,6 +9,8 @@
      描き方: 3段の自己相似なドメインワープ(流れの流れの流れ)で絹のひだを作り、ひだの向きから光沢を付ける。声の大きさで流れが速くなり、中心がほのかに光る。
      マイクのボタンを押した時だけ約30MBのモデルをHugging Faceから取得(初回のみ。2回目以降はブラウザのキャッシュ)。認識はWeb Workerで動かし、絵は止まらない。
      重さ: 普通(全画面シェーダ1枚。45fpsを切ったら解像度を下げる)。マイクなしでも✦で色を巡れる。
+     言葉の変化(2026/12/21追加): ①質感が言葉で変わる(絹・水面・炎・氷の結晶・砂の風紋・霧の6種) ②強さの言葉(すごく/しずかに/ゆっくり/はやく/たくさん/こまかく/おおきく/あかるく/くらく、「もっと」だけでも今の景色が強まる)
+                 ③文の役割「〜の」=空(深い色)・「〜に」=地(質感と光)・「〜が」=降るもの(粒とその色)、動詞(ふる/のぼる/まう/ひかる/ながれる/まわる)で粒の動きが変わる。
      確認用: ?say=ユウヤケ,ウミ,アカ (数秒おきに言葉を再現。マイク・モデル不要) / ?fps=0 で数値の表示を消す。
      実機で見る点: 30MBの待ち時間・マイク許可・iPhone Safariでの動作・再訪時の再ダウンロード有無(画面上部の小さな数値に出る)。 -->
 <html lang="ja">
@@ -71,7 +73,7 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:
 <button id="start" type="button" aria-label="声で遊ぶ">声で色を変える<div id="bar"><i></i></div><span>初回だけ 約30MB を読み込みます</span></button>
 <div id="tip"></div>
 <div id="stat"></div>
-<div id="dict"><header><h2>言葉の辞書<small>タップすると、その言葉を再生します。<br>辞書に無い言葉は、読みの文字から色と動きが決まります。</small></h2><button class="x" type="button" aria-label="閉じる">✕</button></header><div id="dlist"></div></div>
+<div id="dict"><header><h2>言葉の辞書<small>タップすると、その言葉を再生します。<br>辞書に無い言葉は、読みの文字から色と動きが決まります。<br>「夜の海に雪が降る」のように文で言うと、空・地・降るものに分かれます。<br>「すごく」「しずかに」「たくさん」「もっと」で強さが変わります。</small></h2><button class="x" type="button" aria-label="閉じる">✕</button></header><div id="dlist"></div></div>
 <script>
 (function(){
 "use strict";
@@ -167,22 +169,103 @@ function paletteFromKana(kana){
   }
   return {p:out,iri:.35};
 }
-// 読み → {p:[4色],iri,from}
+// 強さの言葉(重ねると掛け算)。sp=速さ qt=粒の量 br=明るさ sc=模様の大きさ(大きいほど細かい)
+var MODS=[
+ {n:'すごく',k:['スゴク','スゴイ','トテモ','メッチャ','メチャクチャ','ハゲシク','ハゲシイ','ツヨク','ツヨイ'],f:{sp:1.9,qt:1.7,br:1.15}},
+ {n:'もっと',k:['モット'],f:{sp:1.6,qt:1.5,br:1.1}},
+ {n:'しずかに',k:['シズカニ','シズカナ','シズカ','ヤサシク','ヤサシイ','ソット','ヨワク','ヨワイ','ホンノリ','ヒッソリ'],f:{sp:.35,qt:.5,br:.85}},
+ {n:'ゆっくり',k:['ユックリ','ノンビリ','ユルヤカ','ユルク'],f:{sp:.3}},
+ {n:'はやく',k:['ハヤク','ハヤイ','イソイデ','ビュンビュン'],f:{sp:2.6}},
+ {n:'たくさん',k:['タクサン','イッパイ','ドッサリ','アフレル'],f:{qt:2.6}},
+ {n:'こまかく',k:['チイサイ','チイサナ','チイサク','コマカイ','コマカク'],f:{sc:1.8}},
+ {n:'おおきく',k:['オオキイ','オオキナ','オオキク','デッカイ'],f:{sc:.55}},
+ {n:'あかるく',k:['アカルイ','アカルク','マブシイ','マブシク'],f:{br:1.3}},
+ {n:'くらく',k:['クライ','クラク','ウスグライ'],f:{br:.6}}
+];
+// 動き方の動詞
+var VERBS=[
+ {n:'ふる',k:['フッテ','フリツモル','フル','フレ']},
+ {n:'のぼる',k:['ノボッテ','ノボル','マイアガル','アガッテ','アガル','タチノボル']},
+ {n:'まう',k:['マッテ','マウ','チッテ','チル','ヒラヒラ','オドル','オドッテ']},
+ {n:'ひかる',k:['ヒカッテ','ヒカル','カガヤク','カガヤイテ']},
+ {n:'ながれる',k:['ナガレテ','ナガレル']},
+ {n:'まわる',k:['マワッテ','マワル','ウズマク','グルグル']}
+];
+function cutWords(str,list,hit){
+  var all=[];list.forEach(function(g,gi){g.k.forEach(function(k){all.push({k:k,g:gi});});});
+  all.sort(function(a,b){return b.k.length-a.k.length;});
+  all.forEach(function(x){var i;while((i=str.indexOf(x.k))>=0){str=str.slice(0,i)+str.slice(i+x.k.length);hit(x.g);}});
+  return str;
+}
+// 質感: 0=絹 1=水面 2=炎 3=氷の結晶 4=砂の風紋 5=霧
+var TEXL=['絹','水面','炎','氷の結晶','砂の風紋','霧'];
+var TEX_OF={そら:5,うみ:1,ガラス:1,あめ:1,オーシャン:1,ほのお:2,たいよう:2,こおり:3,ぎん:3,さばく:4,ちゃいろ:4,ゆめ:5,しろ:5,ゆき:5};
+var FALLM={snow:1,rain:1,petal:1,stars:1,fire:1,ember:1,fly:1,pearl:1};
+function cloneM(m){return {a:m.a,s:m.s,st:m.st,sw:m.sw,pw:m.pw.slice(),sk:m.sk,ry:m.ry,sp:m.sp||1,qt:m.qt||1,br:m.br||1,sc:m.sc||1};}
+function clampM(m){m.sp=Math.max(.15,Math.min(4,m.sp));m.qt=Math.max(.3,Math.min(4,m.qt));m.br=Math.max(.45,Math.min(1.7,m.br));m.sc=Math.max(.4,Math.min(2.6,m.sc));return m;}
+function applyVerb(m,v){
+  var mx=Math.max(.8,Math.max.apply(null,m.pw));
+  if(v===0){m.pw=[m.pw[0]*.3,mx,0,0];}
+  else if(v===1){m.pw=[m.pw[0]*.3,0,mx,0];m.a=Math.PI/2;}
+  else if(v===2){m.pw=[m.pw[0]*.3,0,0,mx];}
+  else if(v===3){m.br*=1.2;m.ry=Math.max(m.ry,.6);}
+  else if(v===4){m.s=Math.max(m.s,.15)*1.6;m.st*=1.4;}
+  else if(v===5){m.sw=Math.max(m.sw,1.1);}
+}
+// 読み → {p:[4色],iri,m:動き,tex:質感,pc:粒の色,from:表示}
 function colorOf(kana){
-  var s=norm(kana), found=[], used=s;
+  var mods=[], verbs=[];
+  var s=norm(kana);
+  s=cutWords(s,MODS,function(g){mods.push(g);});
+  s=cutWords(s,VERBS,function(g){if(verbs.indexOf(g)<0)verbs.push(g);});
+  var found=[], used=s;
   for(var i=0;i<DICTN.length&&found.length<3;i++){
-    var at=used.indexOf(DICTN[i].k);
-    if(at>=0){ found.push({at:at,e:DICT[DICTN[i].i]}); used=used.slice(0,at)+new Array(DICTN[i].k.length+1).join('_')+used.slice(at+DICTN[i].k.length); }
+    var at=used.indexOf(DICTN[i].k), L=DICTN[i].k.length;
+    if(at>=0){ found.push({at:at,len:L,e:DICT[DICTN[i].i]}); used=used.slice(0,at)+new Array(L+1).join('_')+used.slice(at+L); }
   }
+  found.sort(function(a,b){return a.at-b.at;});
+  found.forEach(function(w){w.nx=s.charAt(w.at+w.len);});
+  var P, tags=[];
   if(found.length){
-    found.sort(function(a,b){return a.at-b.at;});
-    var A=found[0].e, B=found[1]?found[1].e:A, C=found[2]?found[2].e:B;
-    var p=found.length===1?A.p:[A.p[0],found.length===3?B.p[1]:A.p[1],found.length===3?C.p[2]:B.p[2],B.p[3]];
-    var iri=Math.max(A.iri||0,B.iri||0,C.iri||0);
-    return {p:p,iri:iri,m:mixMotion(found.map(function(f){return f.e.m;})),from:found.map(function(f){return f.e.n;}).join('+')};
+    // 役割: 「〜の」=空、「〜が」(または降る性質の言葉)=降るもの、残り=地
+    var sky=null, fall=null;
+    if(found.length>=2){
+      for(var j=0;j<found.length-1;j++) if(found[j].nx==='ノ'){sky=found[j];break;}
+      var ga=found.filter(function(w){return w!==sky&&w.nx==='ガ';});
+      if(ga.length) fall=ga[ga.length-1];
+      else{var pf=found.filter(function(w){return w!==sky&&FALLM[w.e.mk];}); if(pf.length&&found.length-(sky?1:0)>=2) fall=pf[pf.length-1];}
+    }
+    var rest=found.filter(function(w){return w!==sky&&w!==fall;});
+    var base=rest[0]||fall||sky;
+    if(base===fall) fall=null; if(base===sky) sky=null;
+    var A0=base.e, m, p;
+    if(sky||fall){
+      p=sky?[sky.e.p[0],sky.e.p[1],A0.p[2],A0.p[3]]:A0.p.slice();
+      m=cloneM(A0.m);
+      if(sky){for(var k=0;k<4;k++)m.pw[k]=Math.max(m.pw[k],sky.e.m.pw[k]*.6); m.ry=Math.max(m.ry,sky.e.m.ry*.6);}
+      if(fall){for(k=0;k<4;k++)m.pw[k]=Math.max(m.pw[k],fall.e.m.pw[k]); m.sk=Math.max(m.sk,fall.e.m.sk);}
+      if(sky)tags.push('空 '+sky.e.n); tags.push('地 '+A0.n); if(fall)tags.push('降る '+fall.e.n);
+    }else{
+      var a1=rest[0].e, b1=rest[1]?rest[1].e:a1, c1=rest[2]?rest[2].e:b1;
+      p=rest.length===1?a1.p:[a1.p[0],rest.length===3?b1.p[1]:a1.p[1],rest.length===3?c1.p[2]:b1.p[2],b1.p[3]];
+      m=cloneM(mixMotion(rest.map(function(w){return w.e.m;})));
+      tags.push(rest.map(function(w){return w.e.n;}).join('+'));
+    }
+    P={p:p,iri:Math.max.apply(null,found.map(function(w){return w.e.iri||0;})),m:m,tex:A0.tex,pc:fall?fall.e.p[3]:null};
+  }else{
+    var g=paletteFromKana(s);
+    if(g){ var mk0=motionFromKana(s); g.m=cloneM(mk0); g.tex=mk0.tex; g.pc=null; P=g; tags.push('読みから'); }
+    else if(mods.length||verbs.length){ P={p:B.p,iri:B.iri,m:cloneM(B.m),tex:B.tex,pc:B.pc}; tags.push('いまの景色を'); }   // 「もっと」だけ等
+    else return null;
   }
-  var g=paletteFromKana(s); if(g){g.from='読みから';g.m=motionFromKana(s); return g;}
-  return null;
+  verbs.forEach(function(v){applyVerb(P.m,v);});
+  mods.forEach(function(gi){var f=MODS[gi].f;['sp','qt','br','sc'].forEach(function(x){if(f[x])P.m[x]*=f[x];});});
+  clampM(P.m);
+  tags.push(TEXL[P.tex||0]);
+  var w2=[];mods.forEach(function(gi){if(w2.indexOf(MODS[gi].n)<0)w2.push(MODS[gi].n);});verbs.forEach(function(v){w2.push(VERBS[v].n);});
+  if(w2.length)tags.push(w2.join('・'));
+  P.from=tags.join('  ·  ');
+  return P;
 }
 
 /* ============================ 描画 ============================ */
@@ -190,76 +273,141 @@ var VS='attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}';
 var FS=[
 'precision highp float;',
 'uniform vec2 uRes;uniform float uT,uLevel,uPulse,uWave,uIri,uIriB,uFlow;uniform vec2 uWC;',
-'uniform vec3 uA0,uA1,uA2,uA3,uB0,uB1,uB2,uB3;',
-'uniform vec2 uFd,uSt;uniform vec4 uMo,uPW;uniform float uC;',
+'uniform vec3 uA0,uA1,uA2,uA3,uB0,uB1,uB2,uB3,uPC;',
+'uniform vec2 uFd,uSt;uniform vec4 uMo,uPW,uK;uniform float uC,uTA,uTxA,uTxB;',
 'const float TAU=6.2831853;',
 'float hash(vec2 p){p=fract(p*vec2(.1031,.1030));p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x);}',
+'vec2 hash2(vec2 p){return vec2(hash(p),hash(p+19.19));}',
 'float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*f*(f*(f*6.-15.)+10.);',
 '  return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),f.x),f.y);}',
 'float fbm(vec2 p){float a=.5,s=0.;mat2 R=mat2(.8,.6,-.6,.8);for(int i=0;i<4;i++){s+=a*vn(p);p=R*p*2.03+vec2(1.7,9.2);a*=.5;}return s;}',
-// 粒: 格子ごとに1粒。vel方向と逆向きに流れる
+// 粒: 格子ごとに1粒。vel方向と逆向きに流れる。uK.y=量(たくさん)
 'float pl(vec2 uv,float sc,float seed,vec2 vel,float dens,float sz,float tw){',
 '  vec2 g=uv*sc+vel*uC;vec2 id=floor(g);vec2 f=fract(g)-.5;',
 '  float h=hash(id+seed);',
 '  vec2 o=(vec2(hash(id*1.31+seed+7.),hash(id*2.17+seed+3.))-.5)*.62;',
-'  float a=smoothstep(sz*(.5+hash(id+seed+11.)),0.,length(f-o))*step(1.-dens,h);',
+'  float a=smoothstep(sz*(.5+hash(id+seed+11.)),0.,length(f-o))*step(1.-min(.95,dens*uK.y),h);',
 '  return a*(1.-tw+tw*(.5+.5*sin(uC*(1.5+h*3.)+h*40.)));',
 '}',
 'vec3 grad(vec3 a,vec3 b,vec3 c,vec3 d,float x){x=clamp(x,0.,1.)*3.;',
 '  if(x<1.)return mix(a,b,smoothstep(0.,1.,x));if(x<2.)return mix(b,c,smoothstep(1.,2.,x));return mix(c,d,smoothstep(2.,3.,x));}',
-'void main(){',
-'  vec2 p=(gl_FragCoord.xy-.5*uRes)/uRes.y*1.9;',
-'  float t=uT;',
-// 言葉の動きの法則: 流れの向き・伸び・渦で、ひだの座標そのものを変える
-'  vec2 fd=uFd,fn=vec2(-fd.y,fd.x);',
-'  float sa=uMo.y*length(p)*.9;',
-'  vec2 ps=vec2(cos(sa)*p.x-sin(sa)*p.y,sin(sa)*p.x+cos(sa)*p.y);',
-'  vec2 pw=vec2(dot(ps,fd)/uMo.x-uMo.z*.5,dot(ps,fn));',
-// 流れの流れの流れ: 3段のドメインワープ(同じ変換を繰り返す)
-'  vec2 q=vec2(fbm(pw+vec2(0.,t*.55)),fbm(pw+vec2(5.2,1.3)-vec2(t*.45,0.)));',
-'  float amp=2.15+uLevel*1.1;',
-'  vec2 r=vec2(fbm(pw+amp*q+vec2(1.7,9.2)+t*.32),fbm(pw+amp*q+vec2(8.3,2.8)-t*.27));',
-'  vec2 s=pw+amp*r;',
-'  float f=fbm(s);',
-// ひだの向きから光沢を付ける
-'  float e=.014;',
-'  float fx=fbm(s+vec2(e,0.)),fy=fbm(s+vec2(0.,e));',
-'  vec2 g=vec2(fx-f,fy-f)/e;',
-'  vec3 n=normalize(vec3(-g*.42,1.));',
+'vec3 nrm(float h,float k){',
+'#ifdef NODERIV',
+'  return vec3(0.,0.,1.);',
+'#else',
+'  vec2 g=vec2(dFdx(h),dFdy(h))*uRes.y/1.9;return normalize(vec3(-g*k,1.));',
+'#endif',
+'}',
+// 質感: 0=絹 1=水面 2=炎 3=氷の結晶 4=砂の風紋 5=霧
+'struct S{float f;float m;float em;vec2 r;vec3 n;float ln;};',
+'S surf(float md,vec2 p,vec2 pw){',
+'  S o;o.f=.5;o.m=.5;o.em=0.;o.r=vec2(.5);o.n=vec3(0.,0.,1.);o.ln=0.;',
+'  float t=uT,ta=uTA;',
+'  if(md<.5){',
+// 絹: 流れの流れの流れ(3段のドメインワープ)
+'    vec2 q=vec2(fbm(pw+vec2(0.,t*.55)),fbm(pw+vec2(5.2,1.3)-vec2(t*.45,0.)));',
+'    float amp=2.15+uLevel*1.1;',
+'    vec2 r=vec2(fbm(pw+amp*q+vec2(1.7,9.2)+t*.32),fbm(pw+amp*q+vec2(8.3,2.8)-t*.27));',
+'    vec2 s=pw+amp*r;float f=fbm(s);',
+'    float e=.014;float fx=fbm(s+vec2(e,0.)),fy=fbm(s+vec2(0.,e));',
+'    vec2 g=vec2(fx-f,fy-f)/e;',
+'    o.n=normalize(vec3(-g*.42,1.));o.f=f;o.r=r;o.ln=1.;',
+'    o.m=pow(clamp(f*2.2-.6+.22*length(q-.5),0.,1.),1.5);',
+'  }else if(md<1.5){',
+// 水面: うねり+水底の光の網
+'    vec2 w=vec2(pw.x*mix(1.,uMo.x,.7),pw.y)*1.25;',
+'    float sw=fbm(w*1.1+vec2(ta*.25,ta*.08));',
+'    float h=sw*.7+.18*sin(w.x*4.+ta*1.3+sw*4.)+.1*sin(w.y*6.3-ta*1.1+sw*3.);',
+'    vec2 c=w*1.6+sw*.6-vec2(250.),i=c;float cc=1.;',
+'    for(int k=0;k<4;k++){float tt=ta*.7*(1.-3.5/float(k+1));i=c+vec2(cos(tt-i.x)+sin(tt+i.y),sin(tt-i.y)+cos(tt+i.x));',
+'      cc+=1./length(vec2(c.x/(sin(i.x+tt)/.005),c.y/(cos(i.y+tt)/.005)));}',
+'    cc/=4.;cc=1.17-pow(cc,1.4);float ca=pow(abs(cc),8.);',
+'    o.f=h;o.r=vec2(sw,h);o.n=nrm(h,.5);o.m=clamp(.18+h*.6+ca*.35,0.,1.);o.em=min(ca*1.6,1.3)*.7;',
+'  }else if(md<2.5){',
+// 炎: 下から立ちのぼる火の舌
+'    float tt=ta*1.2;',
+'    float n1=fbm(vec2(p.x*1.8,p.y*1.2-tt*1.3));',
+'    float n2=fbm(vec2(p.x*3.6+n1*2.,p.y*2.4-tt*2.2));',
+'    float h=smoothstep(.05,1.,clamp((n1*.75+n2*.55-(p.y+1.)*.36+.05)*1.9,0.,1.));',
+'    o.f=h;o.r=vec2(n1,n2);o.n=nrm(h,.15);o.m=h;o.em=pow(h,2.2)*.9;',
+'  }else if(md<3.5){',
+// 氷の結晶: 面ごとに傾きの違う結晶と、光る割れ目
+'    vec2 u=pw*2.4,g=floor(u),fr=fract(u);float d1=8.,d2=8.;vec2 id=vec2(0.);',
+'    for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){vec2 b=vec2(float(x),float(y));vec2 h2=hash2(g+b);h2=.5+.42*sin(ta*.15+TAU*h2);',
+'      vec2 rr=b+h2-fr;float d=dot(rr,rr);if(d<d1){d2=d1;d1=d;id=g+b;}else if(d<d2)d2=d;}',
+'    d1=sqrt(d1);d2=sqrt(d2);',
+'    float ed=1.-smoothstep(0.,.06,d2-d1);',
+'    float fr2=fbm(u*3.+id);float hv=hash(id+3.1);',
+'    o.n=normalize(vec3((hash2(id*1.7)-.5)*1.1+(fr2-.5)*.2,1.));',
+'    o.f=hv;o.r=vec2(hv,fr2);o.m=clamp(.25+hv*.45+fr2*.25+ed*.3,0.,1.);',
+'    vec3 Lm=normalize(vec3(cos(uC*.35)*.6,sin(uC*.27)*.6,.7));',
+'    o.em=ed*.55+pow(max(dot(reflect(-Lm,o.n),vec3(0.,0.,1.)),0.),40.)*1.2;',
+'  }else if(md<4.5){',
+// 砂の風紋: 風に直角な細かい波と大きな砂丘
+'    vec2 u=pw*1.1;',
+'    float dn=fbm(u*.35+vec2(3.1,7.));',
+'    float ph=u.x*60.+fbm(u*.7)*9.+dn*14.;',
+'    float s=fract(ph/TAU);',
+'    float h=(s<.72?smoothstep(0.,.72,s):1.-smoothstep(.72,1.,s))*.35+dn*.9;',
+'    o.f=h;o.r=vec2(dn,s);o.n=nrm(h,.5);o.m=clamp(.15+dn*.5+h*.45+(hash(gl_FragCoord.xy)-.5)*.05,0.,1.);',
+'  }else{',
+// 霧: やわらかく重なる層
+'    vec2 u=pw*.8;',
+'    float a1=fbm(u*.7+vec2(ta*.12,0.));',
+'    float a2=fbm(u*1.6+a1*1.4-vec2(0.,ta*.09));',
+'    float h=a1*.55+a2*.55;',
+'    o.f=h;o.r=vec2(a1,a2);o.m=smoothstep(.25,.95,h);o.em=pow(smoothstep(.45,1.,h),2.)*.35;',
+'  }',
+'  return o;',
+'}',
+'vec3 shade(S s,vec3 c0,vec3 c1,vec3 c2,vec3 c3,float iri){',
 '  vec3 L=normalize(vec3(-.45,.62,.64));',
-'  float diff=dot(n,L)*.5+.5;',
-'  float spec=pow(max(dot(reflect(-L,n),vec3(0.,0.,1.)),0.),38.);',
-'  float rim=pow(1.-n.z,2.2);',
-// 波紋(染め替えの広がり)
-'  float d=length(p-uWC)+(f-.5)*.9+(r.x-.5)*.5;',
-'  float mk=1.-smoothstep(uWave-.42,uWave+.42,d);',
-'  float edge=exp(-pow((d-uWave)/.16,2.))*step(.01,uWave)*step(uWave,3.3);',
-'  float m=pow(clamp(f*2.2-.6+.22*length(q-.5),0.,1.),1.5);',
-'  vec3 ca=grad(uA0,uA1,uA2,uA3,m),cb=grad(uB0,uB1,uB2,uB3,m);',
-'  vec3 col=mix(ca,cb,mk);',
-'  vec3 hi=mix(uA3,uB3,mk);',
-'  float iri=mix(uIri,uIriB,mk);',
+'  float diff=dot(s.n,L)*.5+.5;',
+'  float spec=pow(max(dot(reflect(-L,s.n),vec3(0.,0.,1.)),0.),38.);',
+'  float rim=pow(1.-s.n.z,2.2);',
+'  vec3 col=grad(c0,c1,c2,c3,s.m);',
 '  col*=.3+.78*diff*diff+.12*diff;',
-'  col+=hi*spec*.5+hi*rim*.1*m;',
+'  col+=c3*spec*.5+c3*rim*.1*s.m;',
 // 薄膜の虹(にじ・ゆめ・ガラスで強く、普段もほのかに)
-'  vec3 th=.5+.5*cos(TAU*(f*2.2+r.x*.9+vec3(0.,.33,.67)+uT*.02));',
+'  vec3 th=.5+.5*cos(TAU*(s.f*2.2+s.r.x*.9+vec3(0.,.33,.67)+uT*.02));',
 '  col+=(th-.5)*(.06+iri*.3)*(.35+spec*1.4+rim*1.2);',
 '  col=mix(col,col*(.6+th*.8),iri*.18);',
-// ひだの細い光の筋
-'  float ln=smoothstep(.07,0.,abs(fract(f*9.+r.y*2.)-.5)-.43);',
-'  col+=hi*ln*.035*diff;',
-// 言葉の粒・筋・光線
-'  vec2 uv=p/1.9;',
-'  if(uPW.x>.01){float a=pl(uv,15.,1.,vec2(0.),.34,.055,.85)+.8*pl(uv,27.,2.,vec2(0.),.3,.04,.9);col+=mix(hi,vec3(1.),.55)*a*uPW.x*1.1;}',
-'  if(uPW.y>.01){float a=pl(uv,7.,3.,vec2(.2,.85),.5,.11,.2)+.8*pl(uv,12.,4.,vec2(.1,1.3),.5,.08,.2);col+=mix(hi,vec3(1.),.7)*a*uPW.y;}',
-'  if(uPW.z>.01){float a=pl(uv,9.,5.,vec2(.15,-.9),.45,.07,.5)+.8*pl(uv,15.,6.,vec2(-.1,-1.4),.4,.05,.6);col+=hi*1.35*a*uPW.z;}',
-'  if(uPW.w>.01){float a=pl(uv,5.,7.,vec2(.9,.7),.45,.14,.1)+.8*pl(uv,9.,8.,vec2(1.3,1.),.4,.1,.1);col+=hi*1.15*a*uPW.w;}',
-'  if(uSt.x>.01){float al=dot(p,fd)-uMo.z*2.2,ac=dot(p,fn);float sv=pow(vn(vec2(al*.4,ac*36.)),3.)*pow(vn(vec2(al*.9+3.,ac*9.)),1.5);col+=hi*sv*uSt.x*1.1*(.35+diff);}',
-'  if(uSt.y>.01){float an=atan(p.y,p.x),rr=length(p);float ry=pow(.5+.5*sin(an*11.+f*6.+uT*.6),6.)*exp(-rr*1.1)*smoothstep(.04,.55,rr)*(.6+.8*fbm(vec2(an*3.,uT*.5)));col+=hi*ry*uSt.y*1.1;}',
+'  float ln=smoothstep(.07,0.,abs(fract(s.f*9.+s.r.y*2.)-.5)-.43);',
+'  col+=c3*ln*.035*diff*s.ln;',
+'  col+=mix(c2,c3,.6)*s.em;',
+'  return col;',
+'}',
+'void main(){',
+'  vec2 p=(gl_FragCoord.xy-.5*uRes)/uRes.y*1.9;',
+'  vec2 pk=p*uK.w;',
+// 言葉の動きの法則: 流れの向き・伸び・渦で、座標そのものを変える
+'  vec2 fd=uFd,fn=vec2(-fd.y,fd.x);',
+'  float sa=uMo.y*length(pk)*.9;',
+'  vec2 ps=vec2(cos(sa)*pk.x-sin(sa)*pk.y,sin(sa)*pk.x+cos(sa)*pk.y);',
+'  vec2 pw=vec2(dot(ps,fd)/uMo.x-uMo.z*.5,dot(ps,fn));',
+'  S sA=surf(uTxA,pk,pw);',
+// 波紋(染め替えの広がり)。質感が違うときは、波紋の内側だけ新しい質感
+'  float d=length(p-uWC)+(sA.f-.5)*.9+(sA.r.x-.5)*.5;',
+'  float mk=1.-smoothstep(uWave-.42,uWave+.42,d);',
+'  float edge=exp(-pow((d-uWave)/.16,2.))*step(.01,uWave)*step(uWave,3.3);',
+'  vec3 ca=shade(sA,uA0,uA1,uA2,uA3,uIri),cb;',
+'  if(abs(uTxB-uTxA)>.5){S sB=surf(uTxB,pk,pw);cb=shade(sB,uB0,uB1,uB2,uB3,uIriB);}',
+'  else cb=shade(sA,uB0,uB1,uB2,uB3,uIriB);',
+'  vec3 col=mix(ca,cb,mk);',
+'  vec3 hi=mix(uA3,uB3,mk);',
+// 言葉の粒・筋・光線(粒の色は「降るもの」の色)
+'  vec2 uv=pk/1.9;vec3 pc=uPC;',
+'  if(uPW.x>.01){float a=pl(uv,15.,1.,vec2(0.),.34,.055,.85)+.8*pl(uv,27.,2.,vec2(0.),.3,.04,.9);col+=mix(pc,vec3(1.),.55)*a*uPW.x*1.1;}',
+'  if(uPW.y>.01){float a=pl(uv,7.,3.,vec2(.2,.85),.5,.11,.2)+.8*pl(uv,12.,4.,vec2(.1,1.3),.5,.08,.2);col+=mix(pc,vec3(1.),.7)*a*uPW.y;}',
+'  if(uPW.z>.01){float a=pl(uv,9.,5.,vec2(.15,-.9),.45,.07,.5)+.8*pl(uv,15.,6.,vec2(-.1,-1.4),.4,.05,.6);col+=pc*1.35*a*uPW.z;}',
+'  if(uPW.w>.01){float a=pl(uv,5.,7.,vec2(.9,.7),.45,.14,.1)+.8*pl(uv,9.,8.,vec2(1.3,1.),.4,.1,.1);col+=pc*1.15*a*uPW.w;}',
+'  if(uSt.x>.01){float al=dot(pk,fd)-uMo.z*2.2,ac=dot(pk,fn);float sv=pow(vn(vec2(al*.4,ac*36.)),3.)*pow(vn(vec2(al*.9+3.,ac*9.)),1.5);col+=pc*sv*uSt.x*1.1;}',
+'  if(uSt.y>.01){float an=atan(p.y,p.x),rr=length(p);float ry=pow(.5+.5*sin(an*11.+sA.f*6.+uT*.6),6.)*exp(-rr*1.1)*smoothstep(.04,.55,rr)*(.6+.8*fbm(vec2(an*3.,uT*.5)));col+=hi*ry*uSt.y*1.1;}',
 // 声の気配: 中心のほのかな光、波紋の縁の光
 '  float cen=exp(-dot(p,p)*1.1);',
-'  col+=hi*(uLevel*.34+uPulse*.5)*cen*(.55+.45*f);',
-'  col+=hi*edge*.55*(.4+diff);',
+'  col+=hi*(uLevel*.34+uPulse*.5)*cen*(.55+.45*sA.f);',
+'  col+=hi*edge*.55;',
+'  col*=uK.z;',
 '  col*=1.-.36*dot(p/1.9,p/1.9)*1.2;',
 '  col=col/(1.+.18*col);',
 '  col+=(hash(gl_FragCoord.xy+fract(uT)*91.7)-.5)/110.;',
@@ -267,19 +415,20 @@ var FS=[
 '}'
 ].join('\n');
 
-function sh(type,src){var s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));return s;}
+var DERIV=!!gl.getExtension('OES_standard_derivatives');
+function sh(type,src){var s=gl.createShader(type);gl.shaderSource(s,type===gl.FRAGMENT_SHADER?(DERIV?'#extension GL_OES_standard_derivatives : enable\n':'#define NODERIV\n')+src:src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));return s;}
 var prog=gl.createProgram();gl.attachShader(prog,sh(gl.VERTEX_SHADER,VS));gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS));gl.linkProgram(prog);
 if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(prog));
 gl.useProgram(prog);
 var buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
 var loc=gl.getAttribLocation(prog,'p');gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
-var U={};['uFd','uSt','uMo','uPW','uC','uRes','uT','uLevel','uPulse','uWave','uIri','uIriB','uWC','uA0','uA1','uA2','uA3','uB0','uB1','uB2','uB3'].forEach(function(k){U[k]=gl.getUniformLocation(prog,k);});
+var U={};['uPC','uK','uTA','uTxA','uTxB','uFd','uSt','uMo','uPW','uC','uRes','uT','uLevel','uPulse','uWave','uIri','uIriB','uWC','uA0','uA1','uA2','uA3','uB0','uB1','uB2','uB3'].forEach(function(k){U[k]=gl.getUniformLocation(prog,k);});
 
 /* ---- 言葉の動き ---- */
 // a=流れの向き(rad,下=-π/2,上=π/2) s=流れの速さ st=伸び(流れ方向に長いひだ) sw=渦 pw=[星,降る粒,昇る粒,舞う粒] sk=筋 ry=光線
 var MO={
  calm:{a:0,s:.03,st:1,sw:0,pw:[0,0,0,0],sk:0,ry:0},
- sea:{a:0,s:.2,st:2.6,sw:0,pw:[0,0,0,0],sk:.35,ry:0},
+ sea:{a:0,s:.2,st:2.6,sw:0,pw:[0,0,0,0],sk:0,ry:0},
  band:{a:0,s:.07,st:3.2,sw:0,pw:[0,0,0,0],sk:0,ry:0},
  sky:{a:.12,s:.1,st:1.9,sw:0,pw:[0,0,0,0],sk:0,ry:0},
  rain:{a:-1.5708,s:1.1,st:5.5,sw:0,pw:[0,0,0,0],sk:1,ry:0},
@@ -295,7 +444,7 @@ var MO={
  curtain:{a:1.5708,s:.14,st:4.2,sw:0,pw:[0,0,0,0],sk:.7,ry:0},
  glow:{a:0,s:.03,st:1,sw:.15,pw:[0,0,0,0],sk:0,ry:1},
  fly:{a:1.5708,s:.04,st:1.3,sw:0,pw:[0,0,.5,.25],sk:0,ry:0},
- dune:{a:0,s:.12,st:3.6,sw:0,pw:[0,0,0,0],sk:.3,ry:0},
+ dune:{a:0,s:.12,st:1.6,sw:0,pw:[0,0,0,0],sk:0,ry:0},
  dream:{a:0,s:.05,st:1,sw:.8,pw:[.5,0,0,0],sk:0,ry:0},
  ember:{a:.9,s:.14,st:2.2,sw:.3,pw:[0,0,.3,0],sk:0,ry:0},
  tide:{a:3.14,s:.12,st:2.4,sw:0,pw:[0,0,0,0],sk:.2,ry:0},
@@ -308,13 +457,13 @@ var MO={
 };
 var MOT_OF={うみ:'sea',そら:'sky',ゆうやけ:'band',あさやけ:'band',あめ:'rain',ゆき:'snow',ほし:'stars',よぞら:'stars',つき:'moon',たいよう:'sun',ほのお:'fire',こおり:'ice',かぜ:'wind',さくら:'petal',にじ:'swirl',ゆめ:'dream',オーロラ:'curtain',ひかり:'glow',もり:'fly',さばく:'dune',ガラス:'sea',やま:'band',あき:'petal',なつ:'sky',ふゆ:'snow',きん:'swirl',ぎん:'swirl',あか:'ember',あお:'tide',みどり:'meadow',きいろ:'sunny',だいだい:'sunny',むらさき:'violet',ももいろ:'candy',しろ:'pearl',くろ:'abyss'};
 var MOL={calm:'ゆったり流れる',sea:'横に長い波',band:'長い横の帯',sky:'ゆるく流れる雲',rain:'縦の筋が走る',snow:'粒が降る',stars:'瞬く粒',moon:'月の光と粒',sun:'光線が広がる',fire:'火の粉が昇る',ice:'凍った粒',wind:'速い横風',petal:'花びらが舞う',swirl:'渦を巻く',curtain:'縦のカーテン',glow:'光線',fly:'ふわふわ昇る',dune:'砂丘の流れ',dream:'渦と瞬く粒',ember:'熱が斜めに昇る',tide:'左へ寄せる潮',meadow:'草原を渡る',sunny:'光が渦を巻く',violet:'深い渦と粒',candy:'花びらが斜めに舞う',pearl:'真珠の渦と粒',abyss:'闇に瞬く粒'};
-DICT.forEach(function(e){e.mk=MOT_OF[e.n]||'calm';e.m=MO[e.mk];});
+DICT.forEach(function(e){e.mk=MOT_OF[e.n]||'calm';e.m=MO[e.mk];e.tex=TEX_OF[e.n]||0;});
 // 辞書に無い言葉の動き: 読みの文字から決める(同じ言葉は同じ動き)
 function motionFromKana(kana){
   var s=norm(kana), n=0, seed=0, a0=0;
   for(var i=0;i<s.length;i++){var inf=kanaInfo(s.charAt(i)); if(inf){ if(!n)a0=hueOf(inf); seed+=inf.row*5+inf.vow*3+inf.v; n++; } }
   var pw=[0,0,0,0]; if(seed%3===0) pw[(seed>>1)%4]=.55;
-  return {a:a0*Math.PI/180,s:.05+(seed%5)*.07,st:1+(seed%4)*.9,sw:((seed%7)/7-.3)*.9,pw:pw,sk:(seed%5===0)?.35:0,ry:(seed%6===0)?.5:0};
+  return {tex:(seed*7+n)%6,a:a0*Math.PI/180,s:.05+(seed%5)*.07,st:1+(seed%4)*.9,sw:((seed%7)/7-.3)*.9,pw:pw,sk:(seed%5===0)?.35:0,ry:(seed%6===0)?.5:0};
 }
 function mixMotion(list){
   if(list.length===1) return list[0];
@@ -322,16 +471,18 @@ function mixMotion(list){
   list.forEach(function(m){o.s+=m.s/list.length;o.st+=m.st/list.length;o.sw+=m.sw/list.length;o.sk=Math.max(o.sk,m.sk);o.ry=Math.max(o.ry,m.ry);for(var i=0;i<4;i++)o.pw[i]=Math.max(o.pw[i],m.pw[i]);});
   return o;
 }
-var mo={a:0,s:.03,st:1,sw:0,pw:[0,0,0,0],sk:0,ry:0}, moT=MO.calm, drift=0;
+var mo={a:0,s:.03,st:1,sw:0,pw:[0,0,0,0],sk:0,ry:0,sp:1,qt:1,br:1,sc:1}, moT=MO.calm, drift=0, tAnim=0;
 function stepMotion(dt){
   var k=Math.min(1,dt*1.1), da=Math.atan2(Math.sin(moT.a-mo.a),Math.cos(moT.a-mo.a));
   mo.a+=da*k; ['s','st','sw','sk','ry'].forEach(function(f){mo[f]+=(moT[f]-mo[f])*k;});
+  ['sp','qt','br','sc'].forEach(function(f){mo[f]+=((moT[f]==null?1:moT[f])-mo[f])*k*.8;});
   for(var i=0;i<4;i++)mo.pw[i]+=(moT.pw[i]-mo.pw[i])*k;
-  drift+=dt*mo.s;
+  drift+=dt*mo.s*mo.sp; tAnim+=dt*mo.sp*(1+level*.8);
 }
 
 /* ---- 状態 ---- */
-var IDLE={p:pal(['#070718','#1b3a78','#4fa3b8','#f3dcf0']),iri:.18,m:MO.calm};
+var IDLE={p:pal(['#070718','#1b3a78','#4fa3b8','#f3dcf0']),iri:.18,m:MO.calm,tex:0,pc:null};
+var pcCur=IDLE.p[3].slice();
 var A=IDLE, B=IDLE;                       // A=いまの色、B=染め替え先
 var waveT0=-1, WAVE_DUR=3.4, waveC=[0,0];
 var level=0, levelT=0, pulseT0=-9, tClock=0, flow=0;
@@ -379,7 +530,7 @@ function frame(nowMs){
   var dt=Math.min(.1,(nowMs-last)/1000); last=nowMs;
   tClock+=dt; stepMotion(dt);
   level+=(levelT-level)*Math.min(1,dt*9); levelT*=Math.pow(.02,dt);   // 声が途切れたら自然に静まる
-  flow+=dt*(.06+level*.5);
+  flow+=dt*(.06+level*.5)*mo.sp;
   if(queue && waveT0>=0 && tClock-waveT0>=WAVE_DUR*.62){var qq=queue;queue=null;startWave(qq.P,tClock);showWord(qq.text,qq.kana,qq.P.from);}
   var w=0;
   if(waveT0>=0){
@@ -396,6 +547,9 @@ function frame(nowMs){
   gl.uniform2f(U.uFd,Math.cos(mo.a),Math.sin(mo.a));gl.uniform4f(U.uMo,Math.max(.5,mo.st),mo.sw,drift,0);
   gl.uniform4f(U.uPW,mo.pw[0],mo.pw[1],mo.pw[2],mo.pw[3]);gl.uniform2f(U.uSt,mo.sk,mo.ry);gl.uniform1f(U.uC,tClock);
   setPal('uA',A);setPal('uB',B);
+  var pcT=B.pc||B.p[3];for(var ii=0;ii<3;ii++)pcCur[ii]+=(pcT[ii]-pcCur[ii])*Math.min(1,dt*1.2);
+  gl.uniform3f(U.uPC,pcCur[0],pcCur[1],pcCur[2]);
+  gl.uniform4f(U.uK,mo.sp,mo.qt,mo.br,mo.sc);gl.uniform1f(U.uTA,tAnim);gl.uniform1f(U.uTxA,A.tex||0);gl.uniform1f(U.uTxB,B.tex||0);
   gl.drawArrays(gl.TRIANGLES,0,3);
   // 解像度の自動調整
   fpsAcc+=dt;fpsN++;
@@ -501,7 +655,7 @@ function setMicOn(on){var b=micBtn();if(b)b.classList.toggle('apk-on',!!on);}
 var tipOn=false;
 function tipShow(){
   if(tipOn) return;tipOn=true;
-  elTip.innerHTML='話しかけてみて<br><span style="opacity:.7;font-size:12px">「ゆうやけ」 「うみ」 「あか」 「にじ」</span>';
+  elTip.innerHTML='話しかけてみて<br><span style="opacity:.7;font-size:12px">「夜の海に雪が降る」 「すごく ほのお」 「もっと」</span>';
   elTip.classList.add('on');setTimeout(function(){elTip.classList.remove('on');},9000);
 }
 async function startMic(){
@@ -563,7 +717,7 @@ function buildDict(){
     var n=document.createElement('b');n.textContent=e.n;b.appendChild(n);
     var rd=[];e.k.forEach(function(k){var kn=norm(k); if(kn.length>=2&&rd.indexOf(kn)<0)rd.push(kn);});
     var u=document.createElement('u');u.textContent=rd.slice(0,4).join(' · ');b.appendChild(u);
-    var m=document.createElement('em');m.textContent='動き: '+MOL[e.mk];b.appendChild(m);
+    var m=document.createElement('em');m.textContent='動き: '+MOL[e.mk]+(e.tex?'  ·  質感: '+TEXL[e.tex]:'');b.appendChild(m);
     b.addEventListener('click',function(){closeDict();setTimeout(function(){hear(e.n,e.k[0]);},250);});
     elDL.appendChild(b);
   });
