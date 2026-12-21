@@ -1,9 +1,10 @@
 <!DOCTYPE html>
 <!-- SHEEN 液体ビロード版(試作) — クロちゃん(Claude)作。2026/12/21 おっちゃん依頼(「もっとレインボーな感じがいい」「ビロードの質感でも試してみたい」→「液体ビロードって感じで」)。元は prototypes/sheen.html(油の膜)。ap-kit.js統合: クロちゃん -->
-<!-- 世界の法則: 流れる布。水面の流れが「布のひだ」と「膜の厚さ」を運ぶ。ひだは同じ位相の線に沿って走り、流れに引き伸ばされ、畳まれる。
-     光: 正面は深く沈み、傾いた肩が柔らかく光る(ビロードの照り)。色は厚さと傾きで決まり、傾くほど光の道のりが縮んで色がずれる(玉虫色)。
+<!-- 世界の法則: 透明な水の底に沈んだビロード(2026/12/21 おっちゃん「もっとビロードに寄せたい」「水の効果があまりない」)。水面の流れが「布のひだ」と「膜の厚さ」を運ぶ。ひだは同じ位相の線に沿って走り、流れに引き伸ばされ、畳まれる。
+     水: 波の傾きで光が曲がって布がゆがみ(屈折)、波の山が光を集めて筋になる(プールの底のゆらゆら)。着水した水面は何度か跳ね返り、そのたびに輪が1本広がる。そよ風が水面をなでて、いつもゆらいでいる。
+     布: 毛先を正面から見ると深く沈み、横から見える縁ほどふわっと光る(ビロードの照り)。白いツヤは出さない。色は厚さと傾きで決まり、傾くほど光の道のりが縮んで色がずれる(玉虫色)。
      流れ・滴・波は油の膜の版と同じ計算。ひだが細切れにならないよう、新しい布が下からゆっくり湧く(約30秒でなじむ。切り替わりはしない)。
-     時計: 毎分00秒に1滴。触ると: なぞった所の布を引きずる。軽く叩くと小さな一滴。✦=布を敷き直す ↻=静める
+     時計: 毎分00秒に大きな1滴、10秒ごとに小さな1滴。触ると: なぞった所の布を引きずり、指の先に波が立つ。軽く叩くと小さな一滴。✦=布を敷き直す ↻=静める
      確認用: ?fast=1 で15秒ごとに1滴。WebGL2・音なし・Wake Lock -->
 <html lang="ja">
 <head>
@@ -79,15 +80,17 @@ var FS_MAC='#version 300 es\nprecision highp float;precision highp sampler2D;\n'
 ' n=mix(n,av,1.-exp(-dt*5.));n=mix(n,texture(PT,uv).rg,1.-exp(-dt*.03));o=vec4(n,0,1);}';
 // 水面の波: 波の方程式(高さの加速度 = 波の速さ² × まわりとの高さの差)。波は広がり、ぶつかれば重なり合う。
 // 油膜には波を静める性質がある(厚い膜の上ほど波が早く消える)。端では波を吸い込む(見えない壁で跳ね返らせない)
-var FS_WAVE='#version 300 es\nprecision highp float;in vec2 uv;out vec4 o;uniform sampler2D W,S;uniform vec2 res;uniform float dt;uniform vec4 imp[10];uniform int nimp;\n'+
+var FS_WAVE='#version 300 es\nprecision highp float;in vec2 uv;out vec4 o;uniform sampler2D W,S;uniform vec2 res;uniform float dt,time;uniform vec4 imp[10];uniform int nimp;\n'+NOISE+'\n'+
 'void main(){vec2 px=1./res;vec4 w=texture(W,uv);\n'+
 ' float lap=texture(W,uv-vec2(px.x,0)).r+texture(W,uv+vec2(px.x,0)).r+texture(W,uv-vec2(0,px.y)).r+texture(W,uv+vec2(0,px.y)).r-4.*w.r;\n'+
 ' float cov=smoothstep(.2,.45,texture(S,uv).b);vec2 x=uv*res;vec2 e=min(x,res-x);float edge=1.-smoothstep(0.,20.,min(e.x,e.y));\n'+
-' float damp=.18+.45*cov+14.*edge;\n'+
+' float damp=.20+.12*cov+14.*edge;\n'+
 ' vec4 nL=texture(W,uv-vec2(px.x,0)),nR=texture(W,uv+vec2(px.x,0)),nD=texture(W,uv-vec2(0,px.y)),nU=texture(W,uv+vec2(0,px.y));\n'+
-' float v=mix(w.g,.25*(nL.g+nR.g+nD.g+nU.g),1.-exp(-7.*dt))+dt*1800.*lap;v*=exp(-damp*dt);\n'+
+' float v=mix(w.g,.25*(nL.g+nR.g+nD.g+nU.g),1.-exp(-2.2*dt))+dt*1800.*lap;v*=exp(-damp*dt);\n'+
 ' for(int i=0;i<10;i++){if(i>=nimp)break;vec2 d=x-imp[i].xy;v-=imp[i].w*exp(-dot(d,d)/(imp[i].z*imp[i].z));}\n'+
-' float h=w.r+dt*v;o=vec4(clamp(h,-.03,.03),clamp(v,-3.,3.),0,1);}';
+// そよ風: 空気のむらが水面をなでて押す。押す速さと波の速さが合った所だけ波が育つので、さざ波が重なり合ってゆらゆらする
+' v+=dt*.21*(noise(vec3(x*.055+vec2(time*.9,0.),time*1.3))+.7*noise(vec3(x*.10-vec2(0.,time*1.1)+31.,time*2.4)));\n'+
+' float h=w.r+dt*v;o=vec4(clamp(h,-.05,.05),clamp(v,-3.,3.),0,1);}';
 // 1ステップ: 力→流れ→運ぶ。状態 = (流れx, 流れy, 膜の厚さ, 石けんの濃さ)。流れの単位は 格子/秒
 var FS_SIM='#version 300 es\nprecision highp float;in vec2 uv;out vec4 o;\n'+
 'uniform sampler2D S;uniform vec2 res;uniform float dt,time,evap;uniform vec4 inj[6];uniform int ninj;\n'+NOISE+'\n'+
@@ -127,6 +130,9 @@ var FS_DRAW='#version 300 es\nprecision highp float;precision highp sampler2D;\n
 'float g(float l,float m,float s){float x=(l-m)/s;return exp(-.5*x*x);}\n'+
 'vec3 film(float d){vec3 acc=vec3(0),nr=vec3(0);for(int i=0;i<10;i++){float l=.40+.03*float(i);\n'+
 ' vec3 m=vec3(g(l,.600,.042)+.22*g(l,.445,.02),g(l,.548,.042),g(l,.452,.03));float I=.5-.5*cos(12.566*1.46*d/l);acc+=I*m;nr+=m;}return acc/nr;}\n'+
+// 毛足のざらつき(細かい毛の1本ずつの向きの違い)
+'float hs(vec2 p){p=fract(p*vec2(.1031,.1030));p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x*7.13);}\n'+
+'float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hs(i),hs(i+vec2(1,0)),f.x),mix(hs(i+vec2(0,1)),hs(i+vec2(1,1)),f.x),f.y);}\n'+
 // 虹の発色: 何層にも重なった薄い膜(真珠や玉虫の羽と同じ)は、厚さに合う波長だけを強く返す。厚くなるほど紫→青→緑→黄→赤と進み、また紫へ戻る
 // (本物は厚いほど色が重なって白っぽく濁るが、ここではいちばん強い1色だけを見せて、虹を濁らせない)
 'vec3 rain(float x){float l=.405+.262*fract((x-.81)/.524);vec3 acc=vec3(0);for(int m=-1;m<2;m++){float k=l+.262*float(m);\n'+
@@ -143,22 +149,31 @@ var FS_DRAW='#version 300 es\nprecision highp float;precision highp sampler2D;\n
 ' vec2 xz=p.xz;vec2 g0=gridUV(xz);vec2 wp=1./wres;\n'+
 // 波の高さから面の傾き(本物の水面と同じ: 傾いた所が光を別の向きへ照り返す)
 ' vec2 gw=vec2(texture(W,g0+vec2(wp.x,0)).r-texture(W,g0-vec2(wp.x,0)).r,texture(W,g0+vec2(0,wp.y)).r-texture(W,g0-vec2(0,wp.y)).r)/(2.*gbox.zw*wp);\n'+
-' vec2 tuv=gridUV(xz+gw*.06);vec4 s=texture(S,tuv);float h=s.b;\n'+
+' '+
+// 水の底に沈んだ布: 波の傾きで光が曲がり、布がゆがんで見える(屈折)。波の山は光を集め、谷は散らす(プールの底の光の筋)
+' float wh=texture(W,g0).r;vec2 q2=wp*1.6;float lp=(texture(W,g0+vec2(q2.x,0)).r+texture(W,g0-vec2(q2.x,0)).r+texture(W,g0+vec2(0,q2.y)).r+texture(W,g0-vec2(0,q2.y)).r-4.*wh)/(q2.x*gbox.z*q2.x*gbox.z);\n'+
+' float foc=clamp(1.+lp*.04,.35,3.2);float ca=1./foc;ca=min(mix(ca,ca*ca,.5),2.1);\n'+
+' vec2 tuv=gridUV(xz+gw*.42);vec4 s=texture(S,tuv);float h=s.b;\n'+
 ' float cov=smoothstep(.2,.42,h);\n'+
 ' vec2 pt=tx(PF,tuv).rg;vec2 ex=vec2(.006,0),ey=vec2(0,.006*gbox.z/gbox.w);\n'+
 ' vec2 gf=vec2(tx(PF,tuv+ex).g-tx(PF,tuv-ex).g,tx(PF,tuv+ey).g-tx(PF,tuv-ey).g)/(.012*gbox.z);\n'+
 // 液体ビロード: 位相が1つ進むごとに布のひだが1本。ひだが詰まった所ほど急な坂になり、伸びた所はなだらかになる
-' float a1=pt.g*34.,sl=length(gf)*34.;float am=1.15*sl/(sl+9.);vec2 fd=gf/(length(gf)+1e-4);\n'+
-' float wv=cos(a1+.7*sin(a1))+.35*cos(a1*2.+1.3+pt.r*5.);vec2 tilt=-fd*wv*am-gw*3.;\n'+
+' float a1=pt.g*44.,sl=length(gf)*44.;float am=1.9*sl/(sl+7.);vec2 fd=gf/(length(gf)+1e-4);\n'+
+' float wv=cos(a1+.7*sin(a1))+.35*cos(a1*2.+1.3+pt.r*5.);vec2 tilt=-fd*wv*am;\n'+
 ' vec3 N=normalize(vec3(tilt.x,1.,tilt.y));vec3 V=-rd,L=normalize(vec3(-.55,.75,.45)),H=normalize(V+L);\n'+
 ' float nh=clamp(dot(N,H),0.,1.),nv=clamp(dot(N,V),0.,1.),nl=clamp(dot(N,L),0.,1.);float cav=.5+.5*sin(a1+.7*sin(a1));\n'+
 // 膜の中を通る光の道のりは、傾いて見るほど短い→ひだの坂で色がずれる(玉虫色)
-' float ci=sqrt(1.-(1.-nv*nv)/2.13);float t=sqrt(h)/.84;t=t>1.?1.+.75*(t-1.):t;\n'+
-' vec3 fc=rain(t*(.84+.86*smoothstep(.08,.92,pt.r))*(ci/.93));\n'+
-// 毛足の照り: 正面は深く沈み、傾いた肩が柔らかく光る。その上に液体のうすい艶
-' float sheen=pow(1.-nh*nh,.75)*nl*2.6+pow(1.-nv,2.5)*1.5;float gloss=pow(nh,60.)*.55*smoothstep(.2,.9,cav);\n'+
-' vec3 E=env(reflect(rd,N));vec3 col=(.035+.965*pow(1.-nv,5.))*E*1.4*(1.-cov);\n'+
-' col+=cov*(fc*(.12+.58*nl*nl+sheen)*mix(.30,1.,cav)+mix(fc,vec3(1.),.45)*gloss+vec3(.02,.008,.04));\n'+
+' float ci=sqrt(1.-(1.-nv*nv)/2.13);float t=sqrt(h)/.84;t=t>1.?1.+.34*(t-1.):t;\n'+
+' vec3 fc=rain(t*(.84+.42*smoothstep(.08,.92,pt.r))*(ci/.93));\n'+
+// ビロードの照り: 毛は布から立っている。毛先を正面から見ると光が奥へ吸われて深く沈み、横から見える縁ほど毛の腹が光をふわっと返す。白いツヤは出さない
+' float gr=hs(floor((xz+gw*.1)*520.))*.6+vn((xz+gw*.1)*210.)*.4;gr=(gr-.5)*(1.-smoothstep(1.7,2.8,length(p-cam)));\n'+
+' float rim=pow(clamp(1.-nv+gr*.10,0.,1.),1.9);float back=pow(clamp(1.-nh*nh,0.,1.),1.2)*nl;\n'+
+' vec3 soft=mix(fc,vec3(dot(fc,vec3(.33))),.16);vec3 body=fc*fc*(.06+.26*nl*nl)*mix(.30,1.,cav);\n'+
+' vec3 vel=(body+soft*(rim*2.7+back*1.05)*mix(.55,1.,cav))*(1.+.42*gr)+vec3(.016,.006,.034);\n'+
+// 水面: 波の傾いた所だけが、まわりの柔らかい光を映す
+' vec3 wn=normalize(vec3(-gw.x*2.2,1.,-gw.y*2.2));float wf=.02+.98*pow(1.-max(dot(V,wn),0.),5.);\n'+
+' float ws=clamp(dot(gw,vec2(-.45,.75))*4.5,-.7,1.3);vec3 wl=env(reflect(rd,wn));\n'+
+' vec3 col=vel*ca+wl*wf*.9+vec3(.62,.80,1.)*max(ws,0.)*max(ws,0.)*.34;col*=1.+min(ws,0.)*.55;\n'+
 ' return col;}\n'+
 // しぶき(落ちてくる滴・跳ね上がる柱・ちぎれた粒)の形
 'float sdS(vec3 p,vec3 c,float r){return length(p-c)-r;}\n'+
@@ -255,10 +270,11 @@ function land(f){
   if(inj.length>6)inj.shift();
   // 波: 着水の衝撃。王冠のしぶきの粒・跳ねた小さな滴が落ちた所にも、遅れて小さな衝撃(粒の飛び方はしぶきの描画と同じ式)
   var R=DROPR*(big?1:.7),cs=GB[2]/SW,k;
-  imps.push({x:f.x,z:f.z,t:0,r:R*1.3/cs,a:big?.22:.13});
+  // 着水した水面は、へこんで→跳ね返って→またへこむ、を小さくなりながら繰り返す。1回ごとに輪が1本広がる
+  for(k=0;k<9;k++)imps.push({x:f.x,z:f.z,t:k*.15,r:(big?4.6:3.6),a:(k%2?-1:1)*(big?1.4:1.4*.55)*Math.pow(.80,k)});
   for(k=0;k<9;k++){var an=k*.698+.3,sp=R*(9+3*Math.sin(k*7.1)),ta=R*30/(4.9*(1+.2*Math.sin(k*3))),rr=R*1.6+sp*ta;
-    imps.push({x:f.x+Math.cos(an)*rr,z:f.z+Math.sin(an)*rr,t:ta,r:Math.max(1.2,R*.3/cs),a:.05});}
-  var bb=(R*26+Math.sqrt(R*26*R*26+4*4.9*R*.6))/9.8;imps.push({x:f.x,z:f.z,t:bb+.12,r:Math.max(1.5,R*.7/cs),a:.1});
+    imps.push({x:f.x+Math.cos(an)*rr,z:f.z+Math.sin(an)*rr,t:ta,r:Math.max(1.2,R*.3/cs),a:.12});}
+  var bb=(R*26+Math.sqrt(R*26*R*26+4*4.9*R*.6))/9.8;imps.push({x:f.x,z:f.z,t:bb+.12,r:Math.max(1.5,R*.7/cs),a:.25});
   spl={x:f.x,z:f.z,age:0,R:DROPR*(big?1:.7)};}
 function release(x,z,size){falls.push({x:x,z:z,size:size,t:0});}
 function rnd(k){var x=Math.sin(k*91.7+12.3)*43758.5453;return x-Math.floor(x);}
@@ -268,7 +284,7 @@ function minuteDrop(key){   // 毎分の1滴: 落ちる位置は分ごとに決�
 // ---------- 時間 ----------
 var tBase=Date.now(),pBase=performance.now();
 function periodKey(){return Math.floor((FAST?(performance.now()-pBase):Date.now()+FALLT*1000)/PERIOD);}   // 00秒ちょうどに着水するよう、少し前に手を離す
-var lastKey=null;
+var lastKey=null,lastTick=null;
 var EVAP=.05;   // 石けんが消える速さ(一定の分+濃さに比例する分)。毎分の1滴の穴が次の00秒の少し前に閉じるように合わせた
 
 // ---------- 指 ----------
@@ -280,7 +296,7 @@ cv.addEventListener('pointermove',function(e){if(!ptr||e.pointerId!==ptr.id)retu
   var now=performance.now(),dtp=Math.max(.008,(now-ptr.t)/1000);
   var vx=(g[0]-ptr.x)/dtp,vy=(g[1]-ptr.y)/dtp,s=Math.hypot(vx,vy);if(s>160){vx*=160/s;vy*=160/s;}
   ptr.moved+=Math.hypot(e.clientX-ptr.sx,e.clientY-ptr.sy);ptr.sx=e.clientX;ptr.sy=e.clientY;
-  if(ptr.moved>10)stirQ.push({x:g[0],y:g[1],vx:vx,vy:vy});
+  if(ptr.moved>10){stirQ.push({x:g[0],y:g[1],vx:vx,vy:vy});if(imps.length<60)imps.push({x:w[0],z:w[1],t:0,r:4,a:Math.min(.12,s*.0012)});}
   ptr.x=g[0];ptr.y=g[1];ptr.t=now;});
 function up(e){if(!ptr||e.pointerId!==ptr.id)return;
   if(ptr.moved<=10){var w=evW(e);release(w[0],w[1],.4);}
@@ -307,7 +323,7 @@ function step(dt){
   var ia=new Float32Array(40),ni=0;
   for(i=imps.length-1;i>=0;i--){var m=imps[i];m.t-=dt;if(m.t<=0&&ni<10){var c=toCell(m.x,m.z);ia[ni*4]=c[0];ia[ni*4+1]=c[1];ia[ni*4+2]=m.r;ia[ni*4+3]=m.a;ni++;imps.splice(i,1);}}
   gl.bindFramebuffer(gl.FRAMEBUFFER,wt[1-wc][1]);gl.viewport(0,0,SW,SH);gl.useProgram(pWave.p);
-  bind(pWave.u.W,0,wt[wc][0]);bind(pWave.u.S,1,tex[cur]);gl.uniform2f(pWave.u.res,SW,SH);gl.uniform1f(pWave.u.dt,dt);gl.uniform4fv(pWave.u.imp,ia);gl.uniform1i(pWave.u.nimp,ni);
+  bind(pWave.u.W,0,wt[wc][0]);bind(pWave.u.S,1,tex[cur]);gl.uniform2f(pWave.u.res,SW,SH);gl.uniform1f(pWave.u.dt,dt);gl.uniform1f(pWave.u.time,simTime%600.);gl.uniform4fv(pWave.u.imp,ia);gl.uniform1i(pWave.u.nimp,ni);
   gl.drawArrays(gl.TRIANGLE_STRIP,0,4);wc=1-wc;gl.activeTexture(gl.TEXTURE0);
   for(i=inj.length-1;i>=0;i--){inj[i].t-=dt;if(inj[i].t<=0)inj.splice(i,1);}
   simTime+=dt;}
@@ -333,6 +349,9 @@ function advectPattern(dt){
 // 毎分の1滴を確かめて、物理を進める
 function advance(dt){
   var k=periodKey();if(k!==lastKey&&!(window.__sheen&&__sheen.manual)){lastKey=k;minuteDrop(k);}
+  var tk=Math.floor((FAST?(performance.now()-pBase):Date.now()+FALLT*1000)/(PERIOD/6));   // 10秒ごとに小さな一滴(毎分00秒は大滴)
+  if(lastTick===null)lastTick=tk;
+  if(tk!==lastTick&&!(window.__sheen&&__sheen.manual)){lastTick=tk;if(tk%6){var tp=hitPlane((rnd(tk*.731)-.5)*1.3,(rnd(tk*.377+.2)-.5)*1.3);release(tp[0],tp[1],.4);}}
   var sdt=dt*TS;
   for(var i=falls.length-1;i>=0;i--){falls[i].t+=sdt;if(falls[i].t>=FALLT){land(falls[i]);falls.splice(i,1);}}
   var nsub=Math.max(2,Math.ceil(sdt/.012));
@@ -362,7 +381,7 @@ resize();needRes=false;
 requestAnimationFrame(function(n){last=n;frame(n);});
 
 // 確認用(画面には出ない)
-window.__sheen={paused:false,manual:false,advance:function(sec){var n=Math.round(sec*30);for(var i=0;i<n;i++)advance(1/30);draw();},
+window.__sheen={paused:false,wave:function(){var p=new Float32Array(SW*SH*4);gl.bindFramebuffer(gl.FRAMEBUFFER,wt[wc][1]);gl.readPixels(0,0,SW,SH,gl.RGBA,gl.FLOAT,p);var m=0,g=0,q=0,n=0,c=GB[2]/SW;for(var i=0;i<SW*SH-1;i++){m=Math.max(m,Math.abs(p[i*4]));var d=Math.abs(p[i*4+4]-p[i*4])/c;g=Math.max(g,d);q+=d*d;n++;}return {hmax:m,slopeMax:g,slopeRms:Math.sqrt(q/n),cell:c,grid:[SW,SH]};},manual:false,advance:function(sec){var n=Math.round(sec*30);for(var i=0;i<n;i++)advance(1/30);draw();},
   fresh:function(){inj=[];imps=[];falls=[];pour();minuteDrop(7);},draw:draw,
   hole:function(){var px=new Float32Array(SW*SH*4);gl.bindFramebuffer(gl.FRAMEBUFFER,fbo[cur]);gl.readPixels(0,0,SW,SH,gl.RGBA,gl.FLOAT,px);
     var holes=0,c=0,hs=0;for(var i=0;i<SW*SH;i++){if(px[i*4+2]<.15)holes++;c=Math.max(c,px[i*4+3]);hs+=px[i*4+2];}return {hole:holes/(SW*SH),cmax:c,grid:[SW,SH]};}};
@@ -375,7 +394,7 @@ APKit.init({
     {label:'↻',name:'reset',onClick:function(){inj=[];imps=[];falls=[];spl.R=0;pour();}}   // 水面を静める(石けんも流れも消える)
   ]
 });
-showHint('とろりと流れる、虹のビロード<br>毎分00秒に一滴。虹の輪が広がり、ひだに溶けていく<br><br>なぞると布を引きずる / 軽く叩くと小さな一滴',7000);
+showHint('水の底に沈んだ、虹のビロード<br>10秒ごとに小さな一滴、毎分00秒に大きな一滴<br><br>なぞると布と水が動く / 軽く叩くと小さな一滴',7000);
 })();
 </script>
 </body>
