@@ -2,6 +2,7 @@
 <!-- KOTOIRO — クロちゃん(Claude)作の試作。2026/12/21 おっちゃん依頼(chibi-asr=逆瀬川さんのブラウザ内日本語音声認識の使い道。案B「言葉で配色が変わる」)。「美しくね」。
      位置づけ: 遊び。本編(art-v13x)には入れない。実機で見てから本編入りを判断する。
      世界の法則: 声は色になる。話し終えた言葉が、光の絹の上を波紋になって広がり、その言葉の色に染め替えていく。
+     動きの決め方: 言葉ごとに絹の動きの法則も変わる(うみ=横に長い波、あめ=縦の筋が走る、ゆき=粒が降る、ほし=瞬く粒、ほのお=下から昇る、さくら=花びらが舞う、にじ=渦…)。辞書に無い言葉も読みの文字から動きを決める。
      色の決め方: ①話し終えた確定結果のカタカナ読みを辞書で引く(ゆうやけ・うみ・あか・にじ…)。2語拾えたら「深い色=1語目、光=2語目」で混ざる。
                  ②辞書に無い言葉は、読みの文字そのものから作る(行→色相、母音→明るさと鮮やかさ、語の長さ→色の広がり)。同じ言葉は必ず同じ色になる。
                  誤認識も欠点にしない(間違えた言葉の色になるだけ)。途中テキストは使わない(確定した結果だけ)。
@@ -160,9 +161,9 @@ function colorOf(kana){
     var A=found[0].e, B=found[1]?found[1].e:A, C=found[2]?found[2].e:B;
     var p=found.length===1?A.p:[A.p[0],found.length===3?B.p[1]:A.p[1],found.length===3?C.p[2]:B.p[2],B.p[3]];
     var iri=Math.max(A.iri||0,B.iri||0,C.iri||0);
-    return {p:p,iri:iri,from:found.map(function(f){return f.e.n;}).join('+')};
+    return {p:p,iri:iri,m:mixMotion(found.map(function(f){return f.e.m;})),from:found.map(function(f){return f.e.n;}).join('+')};
   }
-  var g=paletteFromKana(s); if(g){g.from='読みから'; return g;}
+  var g=paletteFromKana(s); if(g){g.from='読みから';g.m=motionFromKana(s); return g;}
   return null;
 }
 
@@ -172,21 +173,35 @@ var FS=[
 'precision highp float;',
 'uniform vec2 uRes;uniform float uT,uLevel,uPulse,uWave,uIri,uIriB,uFlow;uniform vec2 uWC;',
 'uniform vec3 uA0,uA1,uA2,uA3,uB0,uB1,uB2,uB3;',
+'uniform vec2 uFd,uSt;uniform vec4 uMo,uPW;uniform float uC;',
 'const float TAU=6.2831853;',
 'float hash(vec2 p){p=fract(p*vec2(.1031,.1030));p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x);}',
 'float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*f*(f*(f*6.-15.)+10.);',
 '  return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),f.x),f.y);}',
 'float fbm(vec2 p){float a=.5,s=0.;mat2 R=mat2(.8,.6,-.6,.8);for(int i=0;i<4;i++){s+=a*vn(p);p=R*p*2.03+vec2(1.7,9.2);a*=.5;}return s;}',
+// 粒: 格子ごとに1粒。vel方向と逆向きに流れる
+'float pl(vec2 uv,float sc,float seed,vec2 vel,float dens,float sz,float tw){',
+'  vec2 g=uv*sc+vel*uC;vec2 id=floor(g);vec2 f=fract(g)-.5;',
+'  float h=hash(id+seed);',
+'  vec2 o=(vec2(hash(id*1.31+seed+7.),hash(id*2.17+seed+3.))-.5)*.62;',
+'  float a=smoothstep(sz*(.5+hash(id+seed+11.)),0.,length(f-o))*step(1.-dens,h);',
+'  return a*(1.-tw+tw*(.5+.5*sin(uC*(1.5+h*3.)+h*40.)));',
+'}',
 'vec3 grad(vec3 a,vec3 b,vec3 c,vec3 d,float x){x=clamp(x,0.,1.)*3.;',
 '  if(x<1.)return mix(a,b,smoothstep(0.,1.,x));if(x<2.)return mix(b,c,smoothstep(1.,2.,x));return mix(c,d,smoothstep(2.,3.,x));}',
 'void main(){',
 '  vec2 p=(gl_FragCoord.xy-.5*uRes)/uRes.y*1.9;',
 '  float t=uT;',
+// 言葉の動きの法則: 流れの向き・伸び・渦で、ひだの座標そのものを変える
+'  vec2 fd=uFd,fn=vec2(-fd.y,fd.x);',
+'  float sa=uMo.y*length(p)*.9;',
+'  vec2 ps=vec2(cos(sa)*p.x-sin(sa)*p.y,sin(sa)*p.x+cos(sa)*p.y);',
+'  vec2 pw=vec2(dot(ps,fd)/uMo.x-uMo.z*.5,dot(ps,fn));',
 // 流れの流れの流れ: 3段のドメインワープ(同じ変換を繰り返す)
-'  vec2 q=vec2(fbm(p+vec2(0.,t*.55)),fbm(p+vec2(5.2,1.3)-vec2(t*.45,0.)));',
+'  vec2 q=vec2(fbm(pw+vec2(0.,t*.55)),fbm(pw+vec2(5.2,1.3)-vec2(t*.45,0.)));',
 '  float amp=2.15+uLevel*1.1;',
-'  vec2 r=vec2(fbm(p+amp*q+vec2(1.7,9.2)+t*.32),fbm(p+amp*q+vec2(8.3,2.8)-t*.27));',
-'  vec2 s=p+amp*r;',
+'  vec2 r=vec2(fbm(pw+amp*q+vec2(1.7,9.2)+t*.32),fbm(pw+amp*q+vec2(8.3,2.8)-t*.27));',
+'  vec2 s=pw+amp*r;',
 '  float f=fbm(s);',
 // ひだの向きから光沢を付ける
 '  float e=.014;',
@@ -215,6 +230,14 @@ var FS=[
 // ひだの細い光の筋
 '  float ln=smoothstep(.07,0.,abs(fract(f*9.+r.y*2.)-.5)-.43);',
 '  col+=hi*ln*.035*diff;',
+// 言葉の粒・筋・光線
+'  vec2 uv=p/1.9;',
+'  if(uPW.x>.01){float a=pl(uv,15.,1.,vec2(0.),.34,.055,.85)+.8*pl(uv,27.,2.,vec2(0.),.3,.04,.9);col+=mix(hi,vec3(1.),.55)*a*uPW.x*1.1;}',
+'  if(uPW.y>.01){float a=pl(uv,7.,3.,vec2(.2,.85),.5,.11,.2)+.8*pl(uv,12.,4.,vec2(.1,1.3),.5,.08,.2);col+=mix(hi,vec3(1.),.7)*a*uPW.y;}',
+'  if(uPW.z>.01){float a=pl(uv,9.,5.,vec2(.15,-.9),.45,.07,.5)+.8*pl(uv,15.,6.,vec2(-.1,-1.4),.4,.05,.6);col+=hi*1.35*a*uPW.z;}',
+'  if(uPW.w>.01){float a=pl(uv,5.,7.,vec2(.9,.7),.45,.14,.1)+.8*pl(uv,9.,8.,vec2(1.3,1.),.4,.1,.1);col+=hi*1.15*a*uPW.w;}',
+'  if(uSt.x>.01){float al=dot(p,fd)-uMo.z*2.2,ac=dot(p,fn);float sv=pow(vn(vec2(al*.4,ac*36.)),3.)*pow(vn(vec2(al*.9+3.,ac*9.)),1.5);col+=hi*sv*uSt.x*1.1*(.35+diff);}',
+'  if(uSt.y>.01){float an=atan(p.y,p.x),rr=length(p);float ry=pow(.5+.5*sin(an*11.+f*6.+uT*.6),6.)*exp(-rr*1.1)*smoothstep(.04,.55,rr)*(.6+.8*fbm(vec2(an*3.,uT*.5)));col+=hi*ry*uSt.y*1.1;}',
 // 声の気配: 中心のほのかな光、波紋の縁の光
 '  float cen=exp(-dot(p,p)*1.1);',
 '  col+=hi*(uLevel*.34+uPulse*.5)*cen*(.55+.45*f);',
@@ -232,10 +255,56 @@ if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw new Error(gl.getProgramInf
 gl.useProgram(prog);
 var buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
 var loc=gl.getAttribLocation(prog,'p');gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
-var U={};['uRes','uT','uLevel','uPulse','uWave','uIri','uIriB','uWC','uA0','uA1','uA2','uA3','uB0','uB1','uB2','uB3'].forEach(function(k){U[k]=gl.getUniformLocation(prog,k);});
+var U={};['uFd','uSt','uMo','uPW','uC','uRes','uT','uLevel','uPulse','uWave','uIri','uIriB','uWC','uA0','uA1','uA2','uA3','uB0','uB1','uB2','uB3'].forEach(function(k){U[k]=gl.getUniformLocation(prog,k);});
+
+/* ---- 言葉の動き ---- */
+// a=流れの向き(rad,下=-π/2,上=π/2) s=流れの速さ st=伸び(流れ方向に長いひだ) sw=渦 pw=[星,降る粒,昇る粒,舞う粒] sk=筋 ry=光線
+var MO={
+ calm:{a:0,s:.03,st:1,sw:0,pw:[0,0,0,0],sk:0,ry:0},
+ sea:{a:0,s:.2,st:2.6,sw:0,pw:[0,0,0,0],sk:.35,ry:0},
+ band:{a:0,s:.07,st:3.2,sw:0,pw:[0,0,0,0],sk:0,ry:0},
+ sky:{a:.12,s:.1,st:1.9,sw:0,pw:[0,0,0,0],sk:0,ry:0},
+ rain:{a:-1.5708,s:1.1,st:5.5,sw:0,pw:[0,0,0,0],sk:1,ry:0},
+ snow:{a:-1.5708,s:.06,st:1,sw:.15,pw:[0,1,0,0],sk:0,ry:0},
+ stars:{a:0,s:.03,st:1,sw:.1,pw:[1,0,0,0],sk:0,ry:0},
+ moon:{a:0,s:.03,st:1.3,sw:0,pw:[.45,0,0,0],sk:0,ry:.5},
+ sun:{a:0,s:.04,st:1,sw:.25,pw:[0,0,0,0],sk:0,ry:1},
+ fire:{a:1.5708,s:.6,st:3.2,sw:0,pw:[0,0,1,0],sk:.25,ry:0},
+ ice:{a:0,s:.02,st:1,sw:0,pw:[.8,0,0,0],sk:0,ry:.35},
+ wind:{a:.28,s:1,st:4.2,sw:0,pw:[0,0,0,0],sk:.75,ry:0},
+ petal:{a:-.9,s:.1,st:1.2,sw:0,pw:[0,0,0,1],sk:0,ry:0},
+ swirl:{a:0,s:.05,st:1,sw:1.1,pw:[0,0,0,0],sk:0,ry:0},
+ curtain:{a:1.5708,s:.14,st:4.2,sw:0,pw:[0,0,0,0],sk:.7,ry:0},
+ glow:{a:0,s:.03,st:1,sw:.15,pw:[0,0,0,0],sk:0,ry:1},
+ fly:{a:1.5708,s:.04,st:1.3,sw:0,pw:[0,0,.5,.25],sk:0,ry:0},
+ dune:{a:0,s:.12,st:3.6,sw:0,pw:[0,0,0,0],sk:.3,ry:0},
+ dream:{a:0,s:.05,st:1,sw:.8,pw:[.5,0,0,0],sk:0,ry:0}
+};
+var MOT_OF={うみ:'sea',そら:'sky',ゆうやけ:'band',あさやけ:'band',あめ:'rain',ゆき:'snow',ほし:'stars',よぞら:'stars',つき:'moon',たいよう:'sun',ほのお:'fire',こおり:'ice',かぜ:'wind',さくら:'petal',にじ:'swirl',ゆめ:'dream',オーロラ:'curtain',ひかり:'glow',もり:'fly',さばく:'dune',ガラス:'sea',やま:'band',あき:'petal',なつ:'sky',ふゆ:'snow',きん:'swirl',ぎん:'swirl'};
+DICT.forEach(function(e){e.m=MO[MOT_OF[e.n]||'calm'];});
+// 辞書に無い言葉の動き: 読みの文字から決める(同じ言葉は同じ動き)
+function motionFromKana(kana){
+  var s=norm(kana), n=0, seed=0, a0=0;
+  for(var i=0;i<s.length;i++){var inf=kanaInfo(s.charAt(i)); if(inf){ if(!n)a0=hueOf(inf); seed+=inf.row*5+inf.vow*3+inf.v; n++; } }
+  var pw=[0,0,0,0]; if(seed%3===0) pw[(seed>>1)%4]=.55;
+  return {a:a0*Math.PI/180,s:.05+(seed%5)*.07,st:1+(seed%4)*.9,sw:((seed%7)/7-.3)*.9,pw:pw,sk:(seed%5===0)?.35:0,ry:(seed%6===0)?.5:0};
+}
+function mixMotion(list){
+  if(list.length===1) return list[0];
+  var o={a:list[0].a,s:0,st:0,sw:0,pw:[0,0,0,0],sk:0,ry:0};
+  list.forEach(function(m){o.s+=m.s/list.length;o.st+=m.st/list.length;o.sw+=m.sw/list.length;o.sk=Math.max(o.sk,m.sk);o.ry=Math.max(o.ry,m.ry);for(var i=0;i<4;i++)o.pw[i]=Math.max(o.pw[i],m.pw[i]);});
+  return o;
+}
+var mo={a:0,s:.03,st:1,sw:0,pw:[0,0,0,0],sk:0,ry:0}, moT=MO.calm, drift=0;
+function stepMotion(dt){
+  var k=Math.min(1,dt*1.1), da=Math.atan2(Math.sin(moT.a-mo.a),Math.cos(moT.a-mo.a));
+  mo.a+=da*k; ['s','st','sw','sk','ry'].forEach(function(f){mo[f]+=(moT[f]-mo[f])*k;});
+  for(var i=0;i<4;i++)mo.pw[i]+=(moT.pw[i]-mo.pw[i])*k;
+  drift+=dt*mo.s;
+}
 
 /* ---- 状態 ---- */
-var IDLE={p:pal(['#070718','#1b3a78','#4fa3b8','#f3dcf0']),iri:.18};
+var IDLE={p:pal(['#070718','#1b3a78','#4fa3b8','#f3dcf0']),iri:.18,m:MO.calm};
 var A=IDLE, B=IDLE;                       // A=いまの色、B=染め替え先
 var waveT0=-1, WAVE_DUR=3.4, waveC=[0,0];
 var level=0, levelT=0, pulseT0=-9, tClock=0, flow=0;
@@ -254,7 +323,7 @@ addEventListener('resize',resize);resize();
 
 function startWave(P,now){
   if(waveT0>=0){A=B;}                                  // 途中なら、いま染まった色を土台にする
-  B=P; waveT0=now; pulseT0=now;
+  B=P; waveT0=now; pulseT0=now; moT=P.m||MO.calm;
   waveC=[(Math.random()-.5)*.8,(Math.random()-.5)*.8-.1];
   var cs='rgba('+Math.round(P.p[3][0]*255)+','+Math.round(P.p[3][1]*255)+','+Math.round(P.p[3][2]*255)+',';
   document.documentElement.style.setProperty('--glow',cs+'.6)');
@@ -281,7 +350,7 @@ function hear(text,kana){            // 話し終えた確定結果だけを受�
 var last=performance.now();
 function frame(nowMs){
   var dt=Math.min(.1,(nowMs-last)/1000); last=nowMs;
-  tClock+=dt;
+  tClock+=dt; stepMotion(dt);
   level+=(levelT-level)*Math.min(1,dt*9); levelT*=Math.pow(.02,dt);   // 声が途切れたら自然に静まる
   flow+=dt*(.06+level*.5);
   if(queue && waveT0>=0 && tClock-waveT0>=WAVE_DUR*.62){var qq=queue;queue=null;startWave(qq.P,tClock);showWord(qq.text,qq.kana,qq.P.from);}
@@ -297,6 +366,8 @@ function frame(nowMs){
   gl.uniform1f(U.uLevel,level);gl.uniform1f(U.uPulse,pulse);gl.uniform1f(U.uWave,w);
   gl.uniform1f(U.uIri,A.iri);gl.uniform1f(U.uIriB,B.iri);
   gl.uniform2f(U.uWC,waveC[0],waveC[1]);
+  gl.uniform2f(U.uFd,Math.cos(mo.a),Math.sin(mo.a));gl.uniform4f(U.uMo,Math.max(.5,mo.st),mo.sw,drift,0);
+  gl.uniform4f(U.uPW,mo.pw[0],mo.pw[1],mo.pw[2],mo.pw[3]);gl.uniform2f(U.uSt,mo.sk,mo.ry);gl.uniform1f(U.uC,tClock);
   setPal('uA',A);setPal('uB',B);
   gl.drawArrays(gl.TRIANGLES,0,3);
   // 解像度の自動調整
