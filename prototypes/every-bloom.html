@@ -3,6 +3,7 @@
 <!-- 世界の法則: 花びらは104枚、増えも減りもしない。並び方と曲がり方が変わるだけで、別の花になる。
      12の花: 睡蓮 / 百合 / ダリア / 桜 / 彼岸花 / 薔薇 / 時計草 / 菊 / 朝顔 / 月下美人 / 向日葵 / アネモネ(3分で一巡。次の一巡は色が変わる)
      つぼみに閉じない: 花びらが1枚ずつ細い糸にほどけ、中心から外へ順に、次の花の場所へ動いて、またひらく。
+     茎と葉: 花ごとに葉の形・枚数・付き方が違い、花と一緒に組み変わる(彼岸花は本物どおり、咲いている間は葉が無い)。変わる5秒前から光が茎をのぼり、花に届くと次の花へ変わる。
      時計: 毎分00・15・30・45秒に次の花へ変わる。00秒はひときわ明るく咲く。10秒ごとに光の波が花びらを根元から先へ走る。
      自己相似: 花びらの筋は同じ波を縮めて3階層重ねる。八重の花の並びは黄金角。
      触ると: なぞると見る角度が変わる。✦=すぐ次の花へ。
@@ -34,13 +35,13 @@ var gl=cv.getContext('webgl2',{antialias:false,alpha:false,preserveDrawingBuffer
 if(!gl){showHint('この端末では表示できないみたい(WebGL2が必要)',1e9);return;}
 var HALF=!!(gl.getExtension('EXT_color_buffer_float')||gl.getExtension('EXT_color_buffer_half_float'));
 
-var N=104,SU=52,SV=14,NP=90000;
+var N=104,SU=52,SV=14,NP=90000,NL=16,NQ=16000;
 
 // ---------- 形(花びらの網目と光の粒で共通) ----------
 // 花の設計図 T: [しべの数, 1周の枚数(0=黄金角), 立ち角(内,外)] [反り(内,外), 長さ(内,外)] [幅, 幅の山の位置, 先の丸み, くぼみ] [しべの広がり, しべの反り, しべの長さ, 先の切れ込み]  X: [つながり(朝顔), ひらひら, 明るさ, 八重のずれ]
 var GEO=[
 '#version 300 es','precision highp float;precision highp int;',
-'uniform mat4 VP,TA,TB;uniform vec4 XA,XB;uniform float tt,M,FS;',
+'uniform mat4 VP,TA,TB;uniform vec4 XA,XB;uniform float tt,M,FS;uniform mat3 HR;uniform vec3 HP;',
 'const float N='+N+'.,PI=3.14159265;',
 'float h1(float n){return fract(sin(n*12.9898+4.137)*43758.5453);}',
 'struct Pt{vec4 a,b,c;float r;};',   // a: 向き,立ち角,反り,長さ  b: 幅,山,丸み,くぼみ  c: しべ度,切れ込み,つながりの半角,ひらひら
@@ -58,7 +59,7 @@ var GEO=[
 ' float pf=pow(max(sin(PI*pow(clamp(u,0.,1.),P.b.y)),0.),P.b.z);float st=P.c.x;float w=len*P.b.x*mix(pf,1.,st)+.017*FS*exp(-pow((u-.95)/.03,2.))*st*st*st;',
 ' vec2 n=vec2(-cos(th),sin(th));float c0=P.b.w*v*v*w+P.c.w*len*.10*u*u*sin(v*7.+i*2.1+tt*.55)*smoothstep(.1,1.,abs(v)+.25);R+=n.x*c0;Z+=n.y*c0;',
 ' float fl=u*u*.035*FS;R+=fl*sin(tt*.9+i*1.3);Z+=fl*sin(tt*.7+i*2.1);float jn=smoothstep(0.,.35,P.c.z),tg=v*w*(1.-jn)+fl*sin(tt*.6+i*.7);',
-' float az=P.a.x+tt*.05+P.c.z*v,c=cos(az),s=sin(az);return vec3(c*R-s*tg,Z-.45*FS,s*R+c*tg);}'
+' float az=P.a.x+tt*.05+P.c.z*v,c=cos(az),s=sin(az);return HP+HR*vec3(c*R-s*tg,Z,s*R+c*tg);}'
 ].join('\n')+'\n';
 // 色: 花ごとに 根元→中ほど→先 の3色と、ふちの色。花びらの上を色がゆっくり流れ、隣り合う花びらでも少しずつ違う
 var COL=['uniform mat4 KA,KB;',
@@ -84,6 +85,48 @@ COL,
 ' col=mix(col,st,g.y);float wave=exp(-pow((u-wv*.42+.1)*5.,2.))*exp(-wv*.25);',
 ' o=vec4(col*(1.+1.5*wave+flash*1.1),1.);}'].join('\n');
 
+// ---------- 茎と葉 ----------
+// 葉の設計図 L: [枚数, 付く高さ(下,上), 長さ] [幅, 幅の山の位置, 先の丸み, 立ち角] [垂れ, 中折れ, 切れ込み, 葉柄の割合] [切れ込みの数, 向きの間隔, -, -]  G: 茎の色, 葉の色, 葉のふちの色
+var GEO2=[
+'#version 300 es','precision highp float;precision highp int;',
+'uniform mat4 VP,LA,LB,GA,GB;uniform vec3 HP,BP,S1,S2,cam;uniform float tt,M,LS;const float PI=3.14159265;',
+'float h1(float n){return fract(sin(n*12.9898+4.137)*43758.5453);}',
+'vec3 stemP(float s){float q=1.-s;return q*q*q*BP+3.*q*q*s*S1+3.*q*s*s*S2+s*s*s*HP;}',
+'float me(float i){float d=.5+.5*h1(i+3.);return smoothstep(0.,1.,clamp(M*2.-d,0.,1.));}',
+'vec3 leafP(float i,float u,float v,float e){mat4 L=LA*(1.-e)+LB*e;float f=4.*e*(1.-e);float on=mix(clamp(LA[0].x-i,0.,1.),clamp(LB[0].x-i,0.,1.),e);',
+' float n=max(L[0].x,1.),s=mix(L[0].y,L[0].z,fract(i*.618+.13)*.35+.65*clamp(i/max(n-1.,1.),0.,1.)),len=L[0].w*1.22*LS*on*(.82+.36*h1(i+7.))*mix(1.,.72,s);',
+' float az=i*L[3].y+.6+.12*sin(tt*.3+i),t0=L[1].w+.10*sin(tt*.5+i*1.9)+.15*(h1(i+1.)-.5),k=L[2].x;k=abs(k)<.02?.02:k;float th=t0+k*u;',
+' float R=len*(cos(t0)-cos(th))/k,Z=len*(sin(th)-sin(t0))/k,pe=L[2].w,q=clamp((u-pe)/(1.-pe),0.,1.);',
+' float w=len*L[1].x*(1.-.7*f)*pow(max(sin(PI*pow(q,L[1].y)),0.),L[1].z)*(1.-L[2].z*(.5+.5*cos(q*L[3].x*2.*PI)))+.006;',
+' vec2 nn=vec2(-cos(th),sin(th));float fo=L[2].y*abs(v)*w+.03*len*sin(u*9.+i+tt*.6)*v*v*u;R+=nn.x*fo;Z+=nn.y*fo;',
+' float c=cos(az),o=sin(az),tg=v*w;return stemP(s)+vec3(c*R-o*tg,Z,o*R+c*tg);}'
+].join('\n')+'\n';
+var VS_L=GEO2+[
+'in vec2 a;out vec2 uv;out vec3 wp;flat out float id;out vec2 g;',
+'void main(){id=float(gl_InstanceID);uv=a;float u=a.x,v=a.y;',
+' if(gl_InstanceID=='+NL+'){vec3 p=stemP(u),t=normalize(stemP(u+.01)-stemP(u-.01)),sd=normalize(cross(t,cam-p));',   // 最後の1本が茎
+'  wp=p+sd*v*LS*(.034-.010*u+.045*exp(-pow((u-1.)/.018,2.)));g=vec2(smoothstep(0.,1.,M),0.);}',
+' else{float e=me(id);wp=leafP(id,u,v,e);mat4 L=LA*(1.-e)+LB*e;g=vec2(e,L[2].w);}gl_Position=VP*vec4(wp,1.);}'].join('\n');
+var FS_L=['#version 300 es','precision highp float;precision highp int;',
+'in vec2 uv;in vec3 wp;flat in float id;in vec2 g;out vec4 o;uniform vec3 cam;uniform mat4 GA,GB;uniform float tt,rise,hid;',
+'float ln(float x,float k){float f=abs(fract(x)-.5);float w=fwidth(x);return smoothstep(.5-k-w,.5,f)*min(1.,k*3./max(w,1e-4));}',
+'void main(){float u=uv.x,v=uv.y,a=abs(v);mat4 G=GA*(1.-g.x)+GB*g.x;vec3 c;',
+' if(id>'+(NL-1)+'.5){float fb=.5+.5*sin(v*9.+u*26.-tt*.8);float k=.10+.55*pow(a,3.)*(1.-smoothstep(.9,1.,a))+.10*fb*(1.-a);',
+'  float pu=exp(-pow((u-rise)*9.,2.))*step(0.,rise);c=G[0].rgb*k*(.55+.45*u)+(G[0].rgb*.4+G[2].rgb+.25)*pu*1.5*(1.-a*a);c*=smoothstep(.03,.20,u)*(1.-hid*smoothstep(.70,.86,u));}',
+// 葉脈: 主脈→側脈→細脈と、同じ斜めの枝分かれを縮めて3階層
+' else{float q=clamp((u-g.y)/(1.-g.y),0.,1.);vec3 nr=cross(dFdx(wp),dFdy(wp));nr/=length(nr)+1e-12;float nv=abs(dot(nr,normalize(cam-wp)));',
+'  float mid=exp(-a*22.),d=q*7.-a*1.7,l1=ln(d,.045),l2=ln(a*7.+fract(d)*2.2,.05)*.45,l3=ln(q*42.+a*9.,.07)*.22;float ed=pow(a,12.);',
+'  float bl=smoothstep(0.,.03,q);float k=(.055+bl*(.30*l1+.18*l2+.12*l3)+.62*mid+.70*ed)*(1.-smoothstep(.95,1.,a))/(.45+.8*nv);',
+'  float fl=.8+.35*sin(tt*.5-q*5.+id*2.);c=mix(G[1].rgb,G[2].rgb,clamp(.75*ed+.30*q*q+.4*(1.-nv)*(1.-nv),0.,1.))*k*fl*.78;}',
+' o=vec4(c,1.);}'].join('\n');
+var VS_S=GEO2+[
+'uniform float dpr,rise,hid;out vec3 c;',
+'float hh(uint x){x^=x>>16;x*=0x7feb352dU;x^=x>>15;x*=0x846ca68bU;x^=x>>16;return float(x>>8)/16777216.;}',
+'void main(){uint k=uint(gl_VertexID)*8u+900000u;float a=hh(k+1u),b=hh(k+2u),d=hh(k+3u),f=hh(k+4u),g=hh(k+5u);vec3 w;float al,s=.7+1.2*f*f;mat4 G;',
+' if(a<.22){float l=fract(tt*(.03+.05*b)+d);w=stemP(l)+(vec3(b,f,g)-.5)*.10*LS;G=GA*(1.-M)+GB*M;float pu=exp(-pow((l-rise)*7.,2.))*step(0.,rise);al=.22+2.2*pu;c=mix(G[0].rgb,G[2].rgb,.5+.5*pu)*al*smoothstep(.03,.2,l)*(1.-hid*smoothstep(.70,.86,l));}',   // 茎をのぼる光
+' else{float i=floor(b*'+NL+'.),e=me(i);G=GA*(1.-e)+GB*e;float on=mix(step(i+.5,LA[0].x),step(i+.5,LB[0].x),e);w=leafP(i,d,(g<.5?-1.:1.)*(1.-f*f*f),e);float fy=4.*e*(1.-e);w+=(vec3(a,f,g)-.5)*.4*fy*fy;c=mix(G[1].rgb,G[2].rgb,.6)*.34*on*(1.+fy);}',
+' c*=.55+.45*sin(tt*(1.+3.*b)+d*40.);gl_Position=VP*vec4(w,1.);gl_PointSize=clamp(s*dpr*.95*5.2/max(gl_Position.w,.5),1.,6.);}'].join('\n');
+
 // ---------- 光の粒 ----------
 var VS_P=GEO+COL+[
 'uniform float dpr,flash;out vec3 c;',
@@ -107,8 +150,8 @@ var FS_F='#version 300 es\nprecision highp float;in vec2 uv;out vec4 o;uniform s
 function shd(t,s){var x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(x));return x;}
 function prog(v,f){var p=gl.createProgram();gl.attachShader(p,shd(gl.VERTEX_SHADER,v));gl.attachShader(p,shd(gl.FRAGMENT_SHADER,f));gl.bindAttribLocation(p,0,'a');gl.linkProgram(p);
  if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));var u={},n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);for(var i=0;i<n;i++){var a=gl.getActiveUniform(p,i);u[a.name]=gl.getUniformLocation(p,a.name);}return {p:p,u:u};}
-var pM,pP,pD,pU,pF;
-try{pM=prog(VS_M,FS_M);pP=prog(VS_P,FS_P);pD=prog(VS_Q,FS_D);pU=prog(VS_Q,FS_U);pF=prog(VS_Q,FS_F);}catch(err){console.error(err);showHint('描画の準備に失敗しました',1e9);return;}
+var pL,pS,pM,pP,pD,pU,pF;
+try{pM=prog(VS_M,FS_M);pP=prog(VS_P,FS_P);pL=prog(VS_L,FS_L);pS=prog(VS_S,FS_P);pD=prog(VS_Q,FS_D);pU=prog(VS_Q,FS_U);pF=prog(VS_Q,FS_F);}catch(err){console.error(err);showHint('描画の準備に失敗しました',1e9);return;}
 
 var vaoM=gl.createVertexArray();gl.bindVertexArray(vaoM);
 var vs=[],ix=[],i,j;for(i=0;i<=SU;i++)for(j=0;j<=SV;j++)vs.push(i/SU,j/SV*2-1);
@@ -160,7 +203,23 @@ var PAL=[
  [[.85,.03,.30],[1,.30,.02],[1,.82,.05],[.45,1,.22],[.62,.06,.75]], // 臙脂→橙→黄、ふちは若草
  [[.06,1,.85],[.12,.10,1],[1,.06,.70],[1,.50,.30],[1,.75,.2]]       // 水色→藍→赤紫
 ].map(function(q){var c=q[4];return [].concat(q[0],c[0],q[1],c[1],q[2],c[2],q[3],0);});
-function look(k){var i=((k%12)+12)%12,rd=Math.floor(k/12)-Math.floor(base/12);return {F:FL[i],K:PAL[(((i+rd*5)%12)+12)%12]};}   // 一巡ごとに、花と配色の組み合わせが変わる
+// 12の花の葉と、茎・葉・ふちの色
+var LEAF=[
+ {L:[4,.10,.50,1.25, .42,.90,.50,1.05, .55,.10,0,.34, 1,2.4,0,0],G:[[.10,.75,.55],[.05,.62,.50],[.35,.75,1]]},      // 睡蓮: 丸い葉
+ {L:[13,.22,.86,.95, .085,.85,.9,.75, .75,.5,0,0, 1,2.4,0,0],G:[[.30,.80,.12],[.16,.70,.10],[.95,.75,.20]]},         // 百合: 細い葉が段々に
+ {L:[8,.25,.80,1.05, .26,.85,.8,.95, .45,.35,.16,.16, 7,1.571,0,0],G:[[.45,.25,.55],[.12,.55,.25],[1,.40,.35]]},     // ダリア
+ {L:[7,.35,.86,.80, .24,.90,.8,.85, .55,.3,.08,.14, 12,2.4,0,0],G:[[.60,.28,.25],[.55,.42,.14],[1,.45,.55]]},        // 桜: 赤みの若葉
+ {L:[0,.10,.30,.60, .05,1.,.8,.5, .6,.3,0,0, 1,2.4,0,0],G:[[.35,.75,.20],[.10,.60,.30],[1,.35,.20]]},               // 彼岸花: 葉なし
+ {L:[10,.25,.82,.78, .30,.95,.7,.95, .40,.35,.13,.20, 9,2.4,0,0],G:[[.35,.50,.15],[.06,.50,.22],[.95,.20,.35]]},     // 薔薇: ぎざぎざ
+ {L:[7,.22,.82,1.00, .46,1.0,.7,1.0, .55,.2,.62,.22, 3,2.4,0,0],G:[[.15,.60,.75],[.06,.45,.62],[.45,1,.70]]},        // 時計草: 深い切れ込み
+ {L:[10,.20,.82,.92, .32,1.0,.6,.95, .50,.25,.42,.16, 4,2.4,0,0],G:[[.40,.75,.10],[.12,.62,.12],[.95,.80,.15]]},     // 菊
+ {L:[7,.20,.84,1.00, .46,.58,.75,1.0, .75,.25,0,.30, 1,2.4,0,0],G:[[.20,.65,.45],[.10,.55,.40],[.30,.75,1]]},        // 朝顔: ハート形
+ {L:[5,.12,.66,1.55, .13,1.0,.45,.55, .85,.15,.16,.04, 9,2.4,0,0],G:[[.25,.75,.60],[.14,.55,.55],[.70,.85,1]]},      // 月下美人: 長く平たい葉
+ {L:[7,.22,.76,1.20, .42,.68,.75,.95, .85,.25,.05,.24, 14,2.4,0,0],G:[[.45,.70,.10],[.16,.58,.08],[.90,.85,.20]]},   // 向日葵: 大きな葉
+ {L:[8,.55,.72,.85, .40,1.05,.6,1.05, .45,.2,.58,.10, 4,2.4,0,0],G:[[.25,.45,.80],[.10,.42,.60],[.85,.35,.90]]}      // アネモネ: 花のすぐ下に襟のような葉
+].map(function(q){return {L:q.L,G:[].concat(q.G[0],0,q.G[1],0,q.G[2],0,0,0,0,0)};});
+function hid(q){return 'ダリア桜時計草向日葵'.indexOf(q.F.n)>=0?1:0;}   // 花びらが茎の前に広がる花だけ、裏の茎を隠す
+function look(k){var i=((k%12)+12)%12,rd=Math.floor(k/12)-Math.floor(base/12);return {F:FL[i],P:LEAF[i],K:PAL[(((i+rd*5)%12)+12)%12]};}   // 一巡ごとに、花と配色の組み合わせが変わる
 var SLOT=15,base=null;
 var az=0,el=0,vaz=0,down=null;
 cv.addEventListener('pointerdown',function(e){down=[e.clientX,e.clientY];});
@@ -181,15 +240,23 @@ function draw(){
  var flash=s<9?.9*Math.exp(-Math.pow((s-4.2)/1.7,2)):0;
  var es=sm(0,1,M),e0=A0.F.el+(B0.F.el-A0.F.el)*es;
  var asp=W/H,land=asp>1,tH=land?.35:.60,D=5.2;
- var e=Math.min(1.45,Math.max(-.3,e0+.09*Math.sin(tt*.09)+el)),A=az+tt*.03;
+ var ec=.26,e=Math.min(1.45,Math.max(-.3,ec+.05*Math.sin(tt*.09)+el)),A1=tt*.03,A=az+A1;
+ var tl=e0-ec+.04*Math.sin(tt*.37),ct=Math.cos(tl),st=Math.sin(tl),hx=Math.sin(A1),hz=Math.cos(A1);
+ var up=[hx*st,ct,hz*st],fw=[hx*ct,-st,hz*ct],HR=[hz,0,-hx,up[0],up[1],up[2],fw[0],fw[1],fw[2]];
+ var sw=.06*Math.sin(tt*.31),hy=land?.12:.62,by=land?-2.4:-3.95,HP=[sw*hz,hy,-sw*hx],BP=[.35*hz,by,-.35*hx],LS=land?.72:1;
+ var S1=[-.55*hz*LS,by+(hy-by)*.36,.55*hx*LS],S2=[HP[0]-up[0]*1.25*LS,HP[1]-up[1]*1.25*LS,HP[2]-up[2]*1.25*LS];
  var cam=[D*Math.cos(e)*Math.sin(A),D*Math.sin(e),D*Math.cos(e)*Math.cos(A)];
  var f=cam.map(function(x){return -x/D;}),r=[Math.cos(A),0,-Math.sin(A)],u=[r[1]*f[2]-r[2]*f[1],r[2]*f[0]-r[0]*f[2],r[0]*f[1]-r[1]*f[0]];
  var n=.1,fa=30,X=1/(tH*asp),Y=1/tH,z1=(fa+n)/(fa-n),z2=-2*fa*n/(fa-n);
  var dt=function(p){return -(p[0]*cam[0]+p[1]*cam[1]+p[2]*cam[2]);};
  var VP=new Float32Array([X*r[0],Y*u[0],z1*f[0],f[0],X*r[1],Y*u[1],z1*f[1],f[1],X*r[2],Y*u[2],z1*f[2],f[2],X*dt(r),Y*dt(u),z1*dt(f)+z2,dt(f)]);
  function geo(p){gl.useProgram(p.p);var U=p.u;gl.uniformMatrix4fv(U.VP,false,VP);gl.uniformMatrix4fv(U.TA,false,A0.F.T);gl.uniformMatrix4fv(U.TB,false,B0.F.T);gl.uniform4fv(U.XA,A0.F.X);gl.uniform4fv(U.XB,B0.F.X);gl.uniformMatrix4fv(U.KA,false,A0.K);gl.uniformMatrix4fv(U.KB,false,B0.K);
-  gl.uniform1f(U.tt,tt);gl.uniform1f(U.M,M);gl.uniform1f(U.FS,land?1.05:Math.min(1.15,1.75*asp+.30));gl.uniform1f(U.flash,flash);}
+  gl.uniform1f(U.tt,tt);gl.uniform1f(U.M,M);gl.uniform1f(U.FS,land?.84:Math.min(1.1,1.75*asp+.22));gl.uniform1f(U.flash,flash);gl.uniformMatrix3fv(U.HR,false,HR);gl.uniform3fv(U.HP,HP);}
+ function leaf(p){gl.useProgram(p.p);var U=p.u;gl.uniformMatrix4fv(U.VP,false,VP);gl.uniformMatrix4fv(U.LA,false,A0.P.L);gl.uniformMatrix4fv(U.LB,false,B0.P.L);gl.uniformMatrix4fv(U.GA,false,A0.P.G);gl.uniformMatrix4fv(U.GB,false,B0.P.G);
+  gl.uniform3fv(U.HP,HP);gl.uniform3fv(U.BP,BP);gl.uniform3fv(U.S1,S1);gl.uniform3fv(U.S2,S2);gl.uniform3fv(U.cam,cam);gl.uniform1f(U.tt,tt);gl.uniform1f(U.M,M);gl.uniform1f(U.LS,LS);gl.uniform1f(U.hid,hid(A0)+(hid(B0)-hid(A0))*es);gl.uniform1f(U.rise,ph>10?(ph-10)/5*1.05:-1);}
  gl.bindFramebuffer(gl.FRAMEBUFFER,rt[0].f);gl.viewport(0,0,W,H);gl.clearColor(0,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);
+ leaf(pL);gl.bindVertexArray(vaoM);gl.drawElementsInstanced(gl.TRIANGLES,ix.length,gl.UNSIGNED_SHORT,0,NL+1);
+ leaf(pS);gl.uniform1f(pS.u.dpr,dpr);gl.bindVertexArray(vaoP);gl.drawArrays(gl.POINTS,0,NQ);
  geo(pM);gl.uniform3fv(pM.u.cam,cam);gl.uniform1f(pM.u.wv,s%10);gl.bindVertexArray(vaoM);gl.drawElementsInstanced(gl.TRIANGLES,ix.length,gl.UNSIGNED_SHORT,0,N);
  geo(pP);gl.uniform1f(pP.u.dpr,dpr);gl.bindVertexArray(vaoP);gl.drawArrays(gl.POINTS,0,NP);
  gl.disable(gl.BLEND);gl.bindVertexArray(vaoQ);gl.activeTexture(gl.TEXTURE0);
